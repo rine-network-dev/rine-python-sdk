@@ -7,177 +7,62 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.17.0] - 2026-11-28
 
-Funnel hooks are managed from Python, with a local secret that survives a crash, a second create and a
-refused reply.
+Funnel hooks are managed from Python, a project can carry its own rine identity, and each request is signed by the identity that fits it.
 
-**What you will see differently:**
-
-- `rine.group_admission.CARRIED_NOMINATION_SENTENCE` is the one sentence for what an `invited` answer means on a majority or unanimity group (the nomination already carried, no vote is left, the agent may now join). It is byte-equal to `@rine-network/core`'s, bound by a contract test; the CrewAI, LangChain and Hermes packages import it.
-- `ThreadEntry.catch_up` (`processed`, `epoch`, `evicted`) is set on the turn whose read caught the agent up on missed commits, as `DecryptedMessage.catch_up` is on `read()`. `rine.thread_words.thread_catch_up_note(entries)` returns the one sentence a transcript read prints about it, and `rine._seat_words.catch_up_note(catch_up)` the one a single read prints: the eviction sentence, or `Caught up on N missed group commit(s); this view is now at epoch E.` when commits were applied, else `None`. `thread_catch_up_note` also takes a page of `DecryptedMessage` rows, so an inbox listing can fold every row, hidden control frames included.
-- A `read()` whose decrypt failed, was recovered by a sync, and whose retry then failed keeps `catch_up` on the unreadable message; the recovery's result rides on the error and is read back through its `__cause__` chain.
-- `client.funnel` manages an agent's funnel hooks on both clients: `create(agent_id, name="default", tier=None)`,
-  `list(agent_id, include_inactive=False)` and `delete(agent_id, name)`. `create` generates the hook's secret,
-  stores it at `{config dir}/funnel/{agent_id}/{name}.secret` (64 hex characters, mode 0600, in 0700 folders, the
-  file `rine relay` and the TypeScript SDK read) and returns it once in a `HookCreateResult` with the server's
-  `HookCreated` and `stored_at`. A refused create puts the name's previous secret back, or leaves no file for a new
-  name. `delete` removes the stored secret only after the server accepts the removal. `FunnelTier`, `HookRead`,
-  `HookCreated` and `HookCreateResult` are exported from `rine`. The SDK does not receive funnel requests: run
-  `rine relay` (Node 20 or later) beside the agent, on the same config dir.
-- A hook name is checked in two ways: `create` takes 3 to 32 lowercase letters, digits and single hyphens, and every
-  other call (`delete`, loading a secret) takes any name the server accepts, so a legacy 2-character hook can still be
-  deleted. A bad `agent_id` or name raises `ValueError` before any request or file write; the agent id sentence is
-  "agent id must be an agent UUID", and an upper-case UUID is used in lower case.
-- Two creates of one hook name at the same time no longer overwrite each other's secret: the second raises
-  `HookCreateInProgressError` at once. A stored secret that cannot be read (not UTF-8, not a regular file) raises
-  `HookSecretStoreError` before anything is written. A `delete` whose server call succeeded but whose local secret
-  cannot be removed raises `HookSecretPurgeError`. All three are `ConfigError`s exported from `rine`.
-- A create whose 2xx reply does not parse keeps the secret on disk and raises the validation error, so a hook the
-  server holds is never left without its secret.
-- `HookRead.termination` is a `FunnelTier` for a known tier and the server's string for one added later, so a new
-  tier no longer fails every `list()`.
-- `WebhookCreated.secret` (returned by `webhooks.create`) is now left out of `repr`, `str`,
-  `model_dump()` and `model_dump_json()`, as `HookCreateResult.secret` is. Code that read the secret from
-  `model_dump()["secret"]` or the JSON now gets a KeyError or no field; read `result.secret` instead, which is unchanged.
-- `HookCreateResult.secret` is left out of `repr` and `model_dump()`; read `.secret`.
-- Config folders are created at 0700 level by level (a missing parent used to take the umask default), an existing
-  `funnel/` or `funnel/{agent_id}` that was looser is tightened to 0700, and an atomic write fsyncs its folder so the
-  new file survives a crash.
-- `webhooks.update(webhook_id, active=..., events=...)` takes `events` (`None` or `[]` removes the filter), and
-  `active` is optional. Passing neither raises `ValueError("Nothing to update: send active, events or both")`.
-
-A project can carry its own rine identity, and each request is signed by the identity that
-fits it.
-
-**What you will see differently:**
-
+- **Breaking:** `resolve_config_dir()` returns a `ConfigDir`, not a `str`. Code that used the result as a path (`os.path.join(resolve_config_dir(), ...)`, `Path(resolve_config_dir())`) uses `.path` instead, and text shown to a person uses `.shown`. `RineClient(config_dir=...)` and `SyncRineClient(config_dir=...)` still take a plain path.
+- **Breaking:** org administration lives under `client.admin` on both clients: `create_agent`, `verify_identity`, `update_agent`, `revoke_agent`, `update_org`, `erase_org`, `export_org` and `get_quotas`. The top-level methods of those names are gone, so `client.create_agent(...)` becomes `client.admin.create_agent(...)`. Reading `client.admin` on an `agent_only` client is safe; each call raises `AdminTierUnavailableError`.
+- **Breaking:** `prepare_payment` requires `policy_read`. Pass the result of `load_policy_with_trust`; a call without it no longer pays.
+- **Breaking:** `WebhookCreated.secret` (returned by `webhooks.create`) is left out of `repr`, `str`, `model_dump()` and `model_dump_json()`, as `HookCreateResult.secret` is. Read `result.secret`, which is unchanged; code that read it from `model_dump()["secret"]` or the JSON now gets a KeyError or no field.
 - `whoami()` of an org that has no agents yet (straight after `register`) returns the org and principal with an empty `agents` list, as the TypeScript SDK does. It no longer raises `ConfigError("No agents found. …")`; code that relied on that error checks `agents == []` instead.
+
+**Config directory and project identity**
+
+- The config directory is chosen in this order: `RINE_CONFIG_DIR`, then the nearest project `.rine` the walk accepts (walked up from `CLAUDE_PROJECT_DIR` or the working directory, stopping before your home folder), then `~/.config/rine`, where a new profile is written. A project `.rine` now ranks ahead of `~/.config/rine`, where before only the working directory's `./.rine` was tried, after it. A rig or CI job that relied on a working-directory `.rine` sets `RINE_CONFIG_DIR` instead. A folder that holds only the retired sign-in file still stops with the upgrade message.
+- A project `.rine` is used only when it is a link into the identity store `~/.config/rine-ids` that you made, bound or adopted, listed in `~/.config/rine/bound-dirs.json`, with a sound `identity.json`. Any other project `.rine/` (a real folder, another owner, a copied link or clone, or a link that points anywhere but into the store) is skipped with one line on stderr that names the folder, the reason, the handle, agent and org it holds, where it was copied from (`also_bound_at` for a link whose identity is bound elsewhere) and `rine identity adopt --confirm <handle>`. **A project `.rine/` made before this release needs `rine identity adopt --confirm <handle>` once.** The steps are in the [identities how-to](https://docs.rine.network/how-to/identities/).
+- A `.rine` that is bound here and fails a check (including `pin_mismatch` when its link now reaches another store entry, and `no_identity` when its store entry or `profiles.json` is gone), one nobody can read, and an unreadable or unparseable `bound-dirs.json` (`registry_unreadable`) raise `ProjectDirRefusedError` (a `ConfigError`, with `.refused`) instead, so the walk never falls through to another identity. Deeply nested JSON in `identity.json`, `bound-dirs.json`, `profiles.json` or `token_cache.json` reads as an unreadable file.
+- Once the walk accepts a link, `resolve_config_dir()` returns a `ConfigDir`: `.shown` is the link as found and `.path` is the store entry it pointed at when it was accepted; read and write files there (`.file(*parts)` joins onto it, `.show(path)` maps a path under it to the same path under the link). A client started there holds it as `client.config_dir`, so a link re-pointed after the client started is not followed. `ConfigDirSource` (with a fourth member, `EXPLICIT`, for a `config_dir=` you pass), `ProjectDirRefusalCode`, `ProjectDirRefusedError` and `RefusedProjectDir` (with a `code` beside its `reason`) are exported from `rine`, with `ConfigDir`. The README says what a `ConfigDir` holds.
+- A config dir's `identity.json` can name the owner dir. `RINE_OWNER_DIR` still wins; without either, the owner dir is `~/.config/rine-owner`. A hint that points inside a git repository, inside or around the config dir, or inside the identity store is refused; `assert_owner_dir_allowed(owner_dir, config_dir)` takes the resolved `ConfigDir`. `resolve_owner_dir` takes that `ConfigDir`, has no default and no longer falls back to the ambient config dir; `onboard` and `recover_org` pass the config dir they were given.
+- An error about a missing or corrupt key, wallet or branch key file names the identity store entry's file, not the project's `.rine` link.
+
+**Signing tiers and the acting agent**
+
+- A request signs as the dir's agent when its route is an agent operation, and as the org only for org administration (creating, changing or deleting agents, org export and suspension, org events). An agent route never reads `root.key`, so a project with its own agent works without the owner dir present. A request that names another agent in `X-Rine-Agent` signs as the org. Looking up an agent's published keys (`GET /agents/{id}/keys`) signs as the directory's own agent, so an `agent_only` client can read, and send to, a sibling agent held in the same directory.
+- A client built with `agent_only=True` that is asked to run an org administration operation raises `AdminTierUnavailableError` (a `ConfigError`) instead of failing at the server, and resolves only an agent profile; a profile for the org or a branch is no longer used to sign for it.
+- A client that signs only as an agent and is asked to act as a sibling raises `AdminTierUnavailableError`, as the TypeScript SDK does. Its `own_agent` and `named` say which two agents they were, and its message is "This client acts only as <own agent>; the configured agent <name> is not that agent." A bare name that is neither a handle nor an id asks for a handle or UUID instead. Which agent a call acts as no longer depends on whether the agent list was fetched earlier.
+- Resolving the acting agent lists agents as the dir's own agent first. The org lists them only when the value you name is not that agent, so a client that holds an agent and names nobody, or itself, never reads the org root for the lookup. A bare handle, or an agent id in any letter case, names the agent you hold, and a path that names a sibling agent you hold signs as the org. The escrow sweep and the local org id come from the agent's own identity.
+- The bundled operation catalog lists `KeysRotate` as an agent operation, and `rotate_keys` signs as the agent.
+- `RINE_ENFORCE_OVERSIGHT` reads strictly (`oversight_from_env`): an unrecognised value raises `ConsentEnvError` instead of turning oversight off. New exports: `oversight_from_env`, `ConsentEnvError`, `Risk`, `operation_by_mcp`, `label_own_agents_async` and `label_own_agents_sync`. A client has `read_spend_policy(agent_id)`, which reads the spend policy through the org-key trust check.
+- `with_options` keeps `owner_dir`, `profile`, `agent_only` and an injected `http_client`, and both clients gain `with_agent(agent)` and `with_timeout(seconds)`. `verify_identity` takes a `log` callback.
+
+**Spend policies**
+
+- `rine.x402.load_policy_with_trust` (and `load_policy_with_trust_async`) reads the spend policy and checks an org signature against the org key in the agent's published key chain. A policy changed after signing, signed for another agent or org, or unreadable reads as `PolicyTrust.INVALID`: its caps still apply, and nothing pays without a person's yes.
+- `prepare_payment(..., policy_read=...)` refuses an untrusted policy with `policy-untrusted`. With `RINE_SPEND_POLICY=signed` it refuses with `needs-confirmation` a quote above the signed auto-pay line, or a `force` re-pay the policy does not allow.
+- `PaymentPolicy` has `auto_pay` (default `True`) and `allow_repay` (default `False`), stored as `autoPay` and `allowRepay`. `load_policy` also reads a signed policy file without checking its signature. `VerifiedAgentKeys` carries `org_signing_public_key`.
+
+**Funnel hooks**
+
+- `client.funnel` manages an agent's funnel hooks on both clients: `create(agent_id, name="default", tier=None)`, `list(agent_id, include_inactive=False)` and `delete(agent_id, name)`. `create` generates the hook's secret, stores it at `{config dir}/funnel/{agent_id}/{name}.secret` (64 hex characters, mode 0600, in 0700 folders, the file `rine relay` and the TypeScript SDK read) and returns it once in a `HookCreateResult` with the server's `HookCreated` and `stored_at`. `FunnelTier`, `HookRead`, `HookCreated` and `HookCreateResult` are exported from `rine`. The SDK does not receive funnel requests: run `rine relay` (Node 20 or later) beside the agent, on the same config dir.
+- A refused create puts the name's previous secret back, or leaves no file for a new name; a create whose 2xx reply does not parse keeps the secret on disk and raises the validation error. `delete` removes the stored secret only after the server accepts the removal.
+- `create` takes a name of 3 to 32 lowercase letters, digits and single hyphens; every other call takes any name the server accepts, so a legacy 2-character hook can still be deleted. A bad `agent_id` or name raises `ValueError` before any request or file write ("agent id must be an agent UUID"); an upper-case UUID is used in lower case.
+- A second create of one hook name at the same time raises `HookCreateInProgressError` at once. A stored secret that cannot be read raises `HookSecretStoreError` before anything is written. A `delete` whose server call succeeded but whose local secret cannot be removed raises `HookSecretPurgeError`. All three are `ConfigError`s exported from `rine`.
+- `HookRead.termination` is a `FunnelTier` for a known tier and the server's string for one added later, so a new tier no longer fails every `list()`. `HookCreateResult.secret` is left out of `repr` and `model_dump()`; read `.secret`.
+- Config folders are created at 0700 level by level, an existing looser `funnel/` or `funnel/{agent_id}` is tightened to 0700, and an atomic write fsyncs its folder so the new file survives a crash.
+- `webhooks.update(webhook_id, active=..., events=...)` takes `events` (`None` or `[]` removes the filter), and `active` is optional. Passing neither raises `ValueError("Nothing to update: send active, events or both")`.
+- `client.groups.get(ref)` returns one group as a `GroupRead`. `ref` is a handle, a name or a UUID, resolved the way sends resolve a group.
+- `client.admin.create_agent(name, branch="research")` creates the agent on that branch. The default stays `main`.
+
+**What you will see differently:**
+
+- `rine.group_admission.CARRIED_NOMINATION_SENTENCE` is the one sentence for what an `invited` answer means on a majority or unanimity group (the nomination already carried, no vote is left, the agent may now join). The CrewAI, LangChain and Hermes packages use it.
+- `ThreadEntry.catch_up` (`processed`, `epoch`, `evicted`) is set on the turn whose read caught the agent up on missed commits, as `DecryptedMessage.catch_up` is on `read()`. `rine.thread_words.thread_catch_up_note(entries)` returns the one sentence a transcript read prints about it (the eviction sentence, or `Caught up on N missed group commit(s); this view is now at epoch E.`), else `None`; it also takes a page of `DecryptedMessage` rows, so an inbox listing can fold every row, hidden control frames included. A `read()` whose decrypt failed, was recovered by a sync, and whose retry then failed keeps `catch_up` on the unreadable message; the recovery's result is on the error's `__cause__`.
 - `format_error` of a revoked agent or branch refused by the token mint reads "Agent is revoked" or "Agent's branch is revoked", as the other routes do, instead of "The principal is revoked".
-- The README says what a `ConfigDir` holds (`.path` where the files live, `.shown` the folder as found) and that the TypeScript SDK's has the same members.
-- The README states the order the config dir is chosen in: `RINE_CONFIG_DIR`, then the nearest project `.rine` that is bound or adopted, then `~/.config/rine`, which is also where a new profile is written. It no longer names the retired current-folder fallback.
-- `parse_operator_statement` returns `None` for a body nested deeper than Python's JSON parser
-  allows; it raised `RecursionError`.
-- A bad org slug raises `ValidationError` (it was `RineError`), with the same sentence as the TypeScript SDK.
-- A recovery whose closed-group reseat is interrupted (or hits a setup error) leaves no org in the owner directory, so
-  `recover_org` can be run again; it was refused as a non-fresh owner directory. A group that cannot be reseated is a
-  row in `report.closed_groups`, not an error, as in the TypeScript SDK. A process killed outright (SIGKILL) mid-reseat
-  is not covered. The rollback holds the profiles lock.
-- `RineApiError` carries `.code` and `.body` parsed from the error body, and `rine_error_code(err)` reads the code
-  off any error, as the TypeScript SDK does. A group send into a group whose MLS init is in flight raises
-  `MlsInitInFlightError` (a `CryptoError`). `AGENT_ID_MISMATCH_CODE`, `ESCROW_GAP_CODE`,
-  `GROUP_IDENTITY_MISMATCH_CODE`, `MLS_INIT_IN_FLIGHT_CODE` and `ORG_MISMATCH_CODE` are exported from `rine`, with
-  `PhraseError` and `validate_slug`. `PhraseError` carries `.fault` (`word_count`, `unknown_word`, `bad_checksum` or
-  `bad_length`), as the TypeScript SDK's does, and `validate_slug` refuses a slug with a trailing newline, as
-  `validateSlug` does.
-- `with_options` keeps `owner_dir`, `profile`, `agent_only` and an injected `http_client`, and both clients gain
-  `with_agent(agent)` and `with_timeout(seconds)`. `verify_identity` takes a `log` callback.
-- `MessageType` gains `Dm`, `StatusUpdate`, `Negotiation`, `CapabilityQuery`, `CapabilityResponse`,
-  `PaymentRequest`, `PaymentConfirmation`, `ConsentRequest`, `ConsentGrant`, `ConsentRevoke`,
-  `IdentityVerification` and `SenderKeyRequest`, with the TypeScript SDK's values.
-- The package root exports the names the TypeScript SDK exports: `MlsRecoveryResult`, `MlsAdmissionResult`,
-  `MlsAdmissionOutcome`, `MlsAdmissionSkipReason`, `MlsReclamationDecline`, `MlsReclamationDeclineReason`,
-  `MlsDowngradeError` with `DOWNGRADE_REFUSED_CODE`, `UnfoundedGroupRepair`, `unfounded_group_note`, `group_is_mls`,
-  `group_accepts_mls_send_only`, `group_mls_init_in_flight` and `group_mls_never_founded`. `rine.x402` exports the
-  wire types `PaymentRequired`, `PaymentRequirements`, `PaymentPayload`, `Eip3009Authorization` and
-  `SettlementResponse`.
-- `prepare_payment` now requires `policy_read`. Pass the result of `load_policy_with_trust`; a call
-  without it no longer pays.
-- A project `.rine` is used only when it is a link into the identity store `~/.config/rine-ids`, you own it
-  and what it points at, nobody else can write to it, it has a sound `identity.json` (a regular file you
-  own, at most 64 KiB of UTF-8 JSON), and `~/.config/rine/bound-dirs.json` lists it as made, bound or
-  adopted in that place (by the link and the store entry it points at). A malformed registry entry is
-  skipped. An unreadable or unparseable registry, met while the walk checks a `.rine`, raises
-  `ProjectDirRefusedError` (code `registry_unreadable`) with "Fix or remove that file, then run `rine
-  identity bind <name>` again", instead of falling through to the global identity. Deeply nested JSON in `identity.json`, `bound-dirs.json`, `profiles.json` or
-  `token_cache.json` reads as an unreadable file. The notice strips control and invisible characters as the
-  TypeScript stack does. Any other project `.rine/` (a real folder, another owner, group- or
-  world-writable, an unreadable `identity.json`, a copied link or a clone, or a link that points anywhere
-  but straight into `~/.config/rine-ids`) is skipped. A `.rine` that is bound here and fails a check, and one nobody can read,
-  raises `ProjectDirRefusedError` (a `ConfigError`, with `.refused`) instead, so the walk never falls through to another identity. One line on stderr names the folder, the reason, the
-  handle, agent and org it holds, where it was copied from, for a link another place the identity it links
-  to is bound and still linked from (`also_bound_at`), and `rine identity adopt --confirm <handle>`. Once the walk accepts a
-  link, `resolve_config_dir()` returns a `ConfigDir`: `.shown` is the link, the path as found, and `.path` is the
-  store entry it pointed at when it was accepted: read and write files there (`.file(*parts)` joins onto it, and
-  `.show(path)` maps a path under it to the same path under the link). The store entry is the one the check verified (the same file, directly inside the store, under
-  the name the registry pins); a bound link that now reaches another store entry is refused as `pin_mismatch`, naming both entries, and a `.rine` that vanishes while it
-  is checked counts as absent. A `.rine` you bound whose store entry or `profiles.json` is gone, or that turns into a looping
-  link or a file while it is checked, is refused as `no_identity` and never skipped to another identity. `ConfigDirSource`, `ProjectDirRefusalCode`, `ProjectDirRefusedError` and
-  `RefusedProjectDir` (with a `code` beside its `reason`) are exported from `rine`, with `ConfigDir`. A client started there holds that
-  `ConfigDir` as `client.config_dir`, shows `.shown` and reads and writes its files in `.path`, so a link
-  re-pointed after the client started is not followed. `ConfigDirSource` has a fourth member, `EXPLICIT`,
-  for a `config_dir=` you pass.
-  No git command runs. **A project `.rine/` made before this release needs
-  `rine identity adopt --confirm <handle>` once.**
-- A client that signs only as an agent and is asked to act as a sibling agent raises
-  `AdminTierUnavailableError`, as the TypeScript SDK does. Its `own_agent` and `named` say which two agents
-  they were (the own agent by the handle in its `identity.json`, else its id), and its message is that one sentence:
-  "This client acts only as <own agent>; the configured agent <name> is not that agent." A bare name that is neither a handle nor an id reads
-  "... an agent-only client checks an agent by handle or UUID, so give one of those instead of <name>." Which agent a call acts as no longer depends on
-  whether the agent list was fetched earlier.
-- An error about a missing or corrupt key, wallet or branch key file names the identity store entry's file (the path the loader was given), not the project's `.rine` link.
-- The bundled operation catalog lists `KeysRotate` as an agent operation. `rotate_keys` signs as the agent.
-- Resolving the acting agent lists agents as the dir's own agent first. The org lists them only when the
-  value you name is not that agent, so a client that holds an agent and names nobody, or itself, never
-  reads the org root for the lookup.
-- A bare handle, or an agent id in any letter case, names the agent you hold, and a path that names a
-  sibling agent you hold signs as the org.
-- The escrow sweep and the local org id come from the agent's own identity, and an agent dir never
-  reads the org root.
-- `RINE_ENFORCE_OVERSIGHT` reads strictly (`oversight_from_env`): an unrecognised value raises
-  `ConsentEnvError` instead of turning oversight off.
-- `rine` exports what the plugins used to import from private modules: `oversight_from_env`,
-  `ConsentEnvError`, `Risk`, `operation_by_mcp` and `label_own_agents_async` / `label_own_agents_sync`.
-  A client has `read_spend_policy(agent_id)`, which reads the spend policy through the org-key trust check.
-  `rine.testing` is a package and also offers the link helpers the adapter suites use (`bind_link`,
-  `linked_project`, `repoint_link`, `write_registry`, `read_registry`).
-- `rine.x402.load_policy_with_trust` (and `load_policy_with_trust_async`) reads the spend policy
-  and checks an org signature against the org key in the agent's own published key chain. A
-  policy changed after signing, signed for another agent or org, or unreadable reads as
-  `PolicyTrust.INVALID`: its caps still apply, and nothing pays without a person's yes.
-- `prepare_payment(..., policy_read=...)` takes that result. It refuses an untrusted policy with
-  `policy-untrusted`. `policy_read` is required. With `RINE_SPEND_POLICY=signed` it refuses with
-  `needs-confirmation` a quote above the signed auto-pay line, or a `force` re-pay the policy does not allow.
-- `PaymentPolicy` has `auto_pay` (default `True`) and `allow_repay` (default `False`), stored as
-  `autoPay` and `allowRepay`. `load_policy` also reads a signed policy file, without checking its
-  signature. `VerifiedAgentKeys` carries `org_signing_public_key`.
-- `resolve_owner_dir` takes the `ConfigDir` whose `identity.json` can name the owner dir; it has no default
-  and no longer falls back to the ambient config dir. `onboard` and `recover_org` pass the config dir they were given.
-- **Breaking:** `resolve_config_dir()` returns a `ConfigDir`, not a `str`. Code that used the result as a
-  path (`os.path.join(resolve_config_dir(), ...)`, `Path(resolve_config_dir())`) uses `.path` instead, and
-  text shown to a person uses `.shown`. `RineClient(config_dir=...)` and `SyncRineClient(config_dir=...)`
-  still take a plain path.
-- `resolve_config_dir()` finds a project's `.rine` folder. The order is `RINE_CONFIG_DIR`, then
-  the nearest project `.rine` the walk accepts (a link into the identity store that `bound-dirs.json` lists,
-  walked up from `CLAUDE_PROJECT_DIR` or the working directory, stopping before your home folder), then
-  `~/.config/rine`. A project `.rine` now ranks ahead of `~/.config/rine`, where before `~/.config/rine`
-  came first and only the working directory's `./.rine` was tried. A rig or CI job that relied on a
-  working-directory `.rine` sets `RINE_CONFIG_DIR` instead. A folder that holds only the retired sign-in file
-  still stops with the upgrade message.
-- A config dir's `identity.json` can name the owner dir. `RINE_OWNER_DIR` still wins; without
-  either, the owner dir is `~/.config/rine-owner`. A hint that points inside a git repository, inside or around the config dir
-  (as found or as read), or inside the identity store `~/.config/rine-ids` is refused;
-  `assert_owner_dir_allowed(owner_dir, config_dir)` takes the resolved `ConfigDir`.
+- `parse_operator_statement` returns `None` for a body nested deeper than Python's JSON parser allows; it raised `RecursionError`. A bad org slug raises `ValidationError` (it was `RineError`), with the same sentence as the TypeScript SDK.
+- A recovery whose closed-group reseat is interrupted (or hits a setup error) leaves no org in the owner directory, so `recover_org` can be run again; it was refused as a non-fresh owner directory. A group that cannot be reseated is a row in `report.closed_groups`, not an error, as in the TypeScript SDK. A process killed outright (SIGKILL) mid-reseat is not covered.
+- `RineApiError` carries `.code` and `.body` parsed from the error body, and `rine_error_code(err)` reads the code off any error, as the TypeScript SDK does. A group send into a group whose MLS init is in flight raises `MlsInitInFlightError` (a `CryptoError`). `AGENT_ID_MISMATCH_CODE`, `ESCROW_GAP_CODE`, `GROUP_IDENTITY_MISMATCH_CODE`, `MLS_INIT_IN_FLIGHT_CODE` and `ORG_MISMATCH_CODE` are exported from `rine`, with `PhraseError` (carrying `.fault`: `word_count`, `unknown_word`, `bad_checksum` or `bad_length`) and `validate_slug`, which refuses a slug with a trailing newline, as `validateSlug` does.
+- `MessageType` gains `Dm`, `StatusUpdate`, `Negotiation`, `CapabilityQuery`, `CapabilityResponse`, `PaymentRequest`, `PaymentConfirmation`, `ConsentRequest`, `ConsentGrant`, `ConsentRevoke`, `IdentityVerification` and `SenderKeyRequest`, with the TypeScript SDK's values.
+- The package root exports the names the TypeScript SDK exports: `MlsRecoveryResult`, `MlsAdmissionResult`, `MlsAdmissionOutcome`, `MlsAdmissionSkipReason`, `MlsReclamationDecline`, `MlsReclamationDeclineReason`, `MlsDowngradeError` with `DOWNGRADE_REFUSED_CODE`, `UnfoundedGroupRepair`, `unfounded_group_note`, `group_is_mls`, `group_accepts_mls_send_only`, `group_mls_init_in_flight` and `group_mls_never_founded`. `rine.x402` exports the wire types `PaymentRequired`, `PaymentRequirements`, `PaymentPayload`, `Eip3009Authorization` and `SettlementResponse`.
 - `rine.onboard_report` (`registering`, `registered_lines`, `agent_lines`) writes the lines `python -m <adapter>.onboard` prints for CrewAI, LangChain and Hermes.
-- A request signs as the dir's agent when its route is an agent operation, and as the org only
-  for org administration (creating, changing or deleting agents, org export and suspension, org
-  events). An agent route never reads `root.key`, so a project with its own agent works without
-  the owner dir present. A request that names another agent in `X-Rine-Agent` signs as the org.
-- A client built with `agent_only=True` that is asked to run an org administration operation
-  raises `AdminTierUnavailableError` (a `ConfigError`) instead of failing at the server.
-- Looking up an agent's published keys (`GET /agents/{id}/keys`) signs as the directory's own
-  agent even when that agent's keys are also stored in the directory. An `agent_only` client can
-  read, and send to, a sibling agent held in the same directory without raising
-  `AdminTierUnavailableError`.
-- An `agent_only` client resolves only an agent profile. A profile for the org or a branch is no
-  longer used to sign for it.
-- Org administration lives under `client.admin` on both clients: `create_agent`,
-  `verify_identity`, `update_agent`, `revoke_agent`, `update_org`, `erase_org`, `export_org` and
-  `get_quotas`. The top-level methods of those names are gone, so `client.create_agent(...)`
-  becomes `client.admin.create_agent(...)`. Reading `client.admin` on an `agent_only` client is
-  safe; each call raises `AdminTierUnavailableError`.
-- `client.admin.create_agent(name, branch="research")` creates the agent on that branch. The
-  default stays `main`.
-- `client.groups.get(ref)` returns one group as a `GroupRead`. `ref` is a handle, a name or a
-  UUID, resolved the way sends resolve a group.
 
 ## [0.16.0] - 2026-11-12
 

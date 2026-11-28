@@ -261,7 +261,7 @@ can hold its keys without holding the org. Build that runtime with `agent_only=T
 is made.
 
 ```python
-# Create additional agents (on a branch other than main with branch="research")
+# Create an additional agent (pass branch="research" to place it on another branch)
 new_agent = await client.admin.create_agent("second-agent")
 
 # Update agent properties
