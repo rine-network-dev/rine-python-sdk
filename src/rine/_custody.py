@@ -83,10 +83,12 @@ def load_custody(config_dir: str, owner_dir: str | None, branch: str) -> Custody
         None,
     )
     if held is None or org_id is None:
-        raise ConfigError(
-            f"No key material for branch '{branch}': need root.key in the owner directory "
-            "or branch key files in the config directory."
+        where = (
+            "root.key in the owner directory or branch key files in the config directory"
+            if owner_dir is not None
+            else "branch key files in the config directory (this runtime reads no owner directory)"
         )
+        raise ConfigError(f"No key material for branch '{branch}': need {where}.")
     return Custody(org_id, held)
 
 
@@ -153,14 +155,37 @@ def _check_org_claim(
         raise ConfigError("The profile names an org that does not match its principal or root.")
 
 
+def resolve_agent_auth(config_dir: str, profile: str | None = None) -> ResolvedAuth | None:
+    """The agent ``profile`` (default: ``default``) names in ``config_dir``, or ``None``.
+
+    Signs with the leaf keys that dir holds, and is ``None`` when the profile is absent or
+    is not an ``agent:`` principal. Reads nothing outside ``config_dir``, so a ``root.key``
+    on the host is never loaded. The twin of ``resolveAgentAuth`` in ``rine-core``.
+    """
+    entry = get_profile(config_dir, profile or DEFAULT_PROFILE)
+    if entry is None:
+        return None
+    principal = parse_principal(entry["principal"])
+    if principal.kind is not PrincipalKind.AGENT:
+        return None
+    keys = load_agent_keys(config_dir, principal.ident)
+    return ResolvedAuth(Signer(principal, keys.signing.private_key), entry["org_id"], config_dir)
+
+
 def resolve_auth(
     config_dir: str, owner_dir: str | None, profile: str | None = None
 ) -> ResolvedAuth | None:
     """The signer for ``profile``, or ``None`` when this process holds no identity to act as.
 
+    ``owner_dir=None`` is an agent-only runtime: it resolves only an ``agent:`` profile from
+    ``config_dir`` and never reads ``root.key`` or a branch key file, so any other principal
+    resolves to nothing.
+
     Raises:
         ConfigError: The profile's org id contradicts its principal or the root.
     """
+    if owner_dir is None:
+        return resolve_agent_auth(config_dir, profile)
     org = load_org_from_owner(owner_dir)
     entry = _choose_profile(config_dir, owner_dir, profile, None if org is None else org.org_id)
     if entry is None:

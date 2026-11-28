@@ -18,11 +18,11 @@ if TYPE_CHECKING:
 
     from rine._crypto.message import DecryptResult
     from rine._mls import MlsCutoverResult
-    from rine._org_certs import ExposureArg
     from rine.operator_classify import OperatorContext
+    from rine.x402.policy_trust import PolicyRead
 
+from rine._acting_roster import org_roster_tier, roster_items
 from rine._actor import ResolvedActor, normalize_actor, refuse_if_not_addressee
-from rine._agent_provision import create_agent as _create_agent
 from rine._agent_rotate_seats import RotatedAgent, rotate_agent_with_seats
 from rine._base_client import BaseRineClient
 from rine._constants import NOT_GIVEN, EncryptionVersion, MessageType, NotGiven
@@ -82,6 +82,7 @@ from rine._resolve import (
     resolve_to_uuid_sync,
     warn_if_handle_moved,
 )
+from rine._resources.funnel import SyncFunnel
 from rine._resources.group_ops import unwrap_items
 from rine._resources.groups import SyncGroups
 from rine._resources.webhooks import SyncWebhooks
@@ -90,9 +91,9 @@ from rine._sk_negative_cache import (
     SENDER_KEY_ROW_FAILURES,
     missing_sender_key,
 )
+from rine._sync_admin import SyncAdmin
 from rine._thread import to_thread_entry
 from rine._utils import apply_cleartext_fields
-from rine._verify import verify_identity as _verify_identity
 from rine._whoami import parse_whoami
 from rine.a2a_cleartext import is_a2a_cleartext, read_a2a_cleartext
 from rine.errors import (
@@ -120,16 +121,12 @@ from rine.types import (
     ConversationRead,
     CursorPage,
     DecryptedMessage,
-    ErasureResult,
     Event,
     GroupSummary,
     MessageRead,
-    OrgQuotas,
-    OrgRead,
     PollTokenResponse,
     SendAndWaitResult,
     ThreadEntry,
-    VerifyIdentityResult,
     WhoAmI,
 )
 
@@ -162,6 +159,8 @@ class SyncRineClient(BaseRineClient):
             client.send("kofi@acme.rine.network", {"task": "hello"})
     """
 
+    _http: SyncHttpClient
+
     def __init__(
         self,
         *,
@@ -185,8 +184,10 @@ class SyncRineClient(BaseRineClient):
             profile=profile,
             agent_only=agent_only,
         )
+        # Kept so a derived client (``with_options``) shares it, never closes it.
+        self._injected_http_client = http_client
         self._http = SyncHttpClient(
-            config_dir=self._config_dir,
+            config_dir=self._config_dir.path,
             api_url=self._api_url,
             timeout=timeout,
             max_retries=max_retries,
@@ -195,11 +196,13 @@ class SyncRineClient(BaseRineClient):
             profile=self._profile,
             agent_only=self._agent_only,
         )
+        self.admin = SyncAdmin(self)
         self.groups = SyncGroups(self)
         self.webhooks = SyncWebhooks(self)
+        self.funnel = SyncFunnel(self)
         # Escrow files a previous process left behind (a leave or a recovery ends
         # the process that wrote them) are cleared now, not at the first MLS call.
-        startup_escrow_sweep(self._http, self._config_dir, self._escrow_sweep_agent())
+        startup_escrow_sweep(self._http, self._config_dir.path, self._escrow_sweep_agent())
 
     def __enter__(self) -> SyncRineClient:
         return self
@@ -220,6 +223,10 @@ class SyncRineClient(BaseRineClient):
     ) -> SyncRineClient:
         """Return a new client with overridden options.
 
+        Everything else carries over: the config and owner directories, the profile,
+        ``agent_only``, and an injected ``http_client`` (shared, so the derived client
+        never closes it).
+
         Args:
             timeout: Override request timeout.
             agent: Override agent selection.
@@ -229,14 +236,26 @@ class SyncRineClient(BaseRineClient):
             New SyncRineClient instance with overrides applied.
         """
         return SyncRineClient(
-            config_dir=self._config_dir,
+            config_dir=self._config_dir.path,
             api_url=self._api_url,
             agent=agent if not isinstance(agent, NotGiven) else self._agent,
             timeout=timeout if not isinstance(timeout, NotGiven) else self._timeout,
             max_retries=max_retries
             if not isinstance(max_retries, NotGiven)
             else self._max_retries,
+            http_client=self._injected_http_client,
+            owner_dir=self._owner_dir,
+            profile=self._profile,
+            agent_only=self._agent_only,
         )
+
+    def with_agent(self, agent: str) -> SyncRineClient:
+        """Return a derived client acting as a different agent (see :meth:`with_options`)."""
+        return self.with_options(agent=agent)
+
+    def with_timeout(self, timeout: float) -> SyncRineClient:
+        """Return a derived client with a different request timeout, in seconds."""
+        return self.with_options(timeout=timeout)
 
     # --- Agent resolution helpers ---
 
@@ -295,20 +314,33 @@ class SyncRineClient(BaseRineClient):
             # would fetch a list ``resolve_agent`` then never reads.
             if is_uuid(agent):
                 return ResolvedActor(agent)
-            return resolve_agent(self._fetch_agents(), explicit=agent)
+            return resolve_agent(self._fetch_actor_roster(agent), explicit=agent)
         if self._resolved_actor:
             return self._resolved_actor
-        agents = self._fetch_agents()
         named = None if isinstance(self._agent, NotGiven) else self._agent
+        agents = self._fetch_actor_roster(named)
         self._resolved_actor = resolve_agent(agents, explicit=named, origin=self._actor_origin)
         return self._resolved_actor
 
     def _fetch_agents(self) -> list[dict[str, Any]]:
         if self._agents_cache is not None:
             return self._agents_cache
-        data = self._http.get("/agents")
-        self._agents_cache = data.get("items", data) if isinstance(data, dict) else data
+        data = self._http.get("/agents", tier=org_roster_tier(agent_only=self._agent_only))
+        self._agents_cache = roster_items(data)
         return self._agents_cache
+
+    def _fetch_actor_roster(self, named: str | None) -> list[dict[str, Any]]:
+        """The agents ``named`` is resolved against: the dir's own agent, or the org's.
+
+        The agent tier lists just itself and never reads the org root, so it is asked first,
+        whatever the org list already cached; the admin tier is asked only for a value it does
+        not answer to.
+        """
+        if self._own_roster is None:
+            self._own_roster = roster_items(self._http.get("/agents"))
+        if self._own_roster_answers(self._own_roster, named):
+            return self._own_roster
+        return self._fetch_agents()
 
     def _fetch_own_groups(self, agent: str | None) -> list[dict[str, Any]]:
         """Every group the key can see, unfiltered — the one rung the server cannot take.
@@ -700,7 +732,7 @@ class SyncRineClient(BaseRineClient):
         from rine._mls.escrow_send import post_with_escrow_retry
         from rine._mls.heartbeat import MlsActor
 
-        actor = MlsActor(client=self._http, config_dir=self._config_dir, agent_id=agent_id)
+        actor = MlsActor(client=self._http, config_dir=self._config_dir.path, agent_id=agent_id)
         return MessageRead.model_validate(post_with_escrow_retry(actor, escrow_group_id, post))
 
     def _encrypt_dm(
@@ -709,7 +741,7 @@ class SyncRineClient(BaseRineClient):
         recipient_id = resolve_to_uuid_sync(self._api_url, to)
         recipient = fetch_recipient_keys_sync(self._http, recipient_id)
         warn_if_handle_moved(self._http.key_pins, to, recipient)
-        result = encrypt_message(self._config_dir, agent_id, recipient, payload)
+        result = encrypt_message(self._config_dir.path, agent_id, recipient, payload)
         body: dict[str, Any] = {
             "to_agent_id": recipient_id,
             "type": msg_type,
@@ -748,7 +780,9 @@ class SyncRineClient(BaseRineClient):
         """
         from rine._group_send import encrypt_for_group_sync, group_message_body
 
-        result, group = encrypt_for_group_sync(self._http, self._config_dir, agent_id, to, payload)
+        result, group = encrypt_for_group_sync(
+            self._http, self._config_dir.path, agent_id, to, payload
+        )
         return result, group_message_body(result, group, msg_type), group
 
     def inbox(
@@ -927,7 +961,7 @@ class SyncRineClient(BaseRineClient):
         sender = self._expected_sender(agent_id, msg)
         if msg.encryption_version == EncryptionVersion.HPKE_HYBRID_V2:
             result = decrypt_message_sync(
-                self._config_dir,
+                self._config_dir.path,
                 agent_id,
                 msg.encrypted_payload,
                 self._http,
@@ -941,7 +975,7 @@ class SyncRineClient(BaseRineClient):
                 msg,
                 sender,
                 lambda: decrypt_group_message_sync(
-                    self._config_dir,
+                    self._config_dir.path,
                     agent_id,
                     str(msg.group_id),
                     msg.encrypted_payload,
@@ -964,7 +998,7 @@ class SyncRineClient(BaseRineClient):
                 sender,
                 lambda: decrypt_mls_group_message(
                     self._http,
-                    self._config_dir,
+                    self._config_dir.path,
                     agent_id,
                     None if msg.group_id is None else str(msg.group_id),
                     msg.encrypted_payload,
@@ -990,7 +1024,7 @@ class SyncRineClient(BaseRineClient):
         # quietly absorbed — the caller decides what a rotation means to it.
         msg.key_changed = result.key_changed
         msg.verifying_key = result.verifying_key
-        msg.catch_up = self._reported_catch_up(result)
+        msg.catch_up = self._reported_catch_up(result.catch_up)
         return msg
 
     def _memoized_group_decrypt(
@@ -1075,7 +1109,7 @@ class SyncRineClient(BaseRineClient):
         if group_id is None:
             return False
         gid = str(group_id)
-        if not sender_keys_retired(self._config_dir, agent_id, gid):
+        if not sender_keys_retired(self._config_dir.path, agent_id, gid):
             return False
         try:
             data = self._http.get(f"/groups/{gid}/members")
@@ -1084,7 +1118,7 @@ class SyncRineClient(BaseRineClient):
             return True
         items = data.get("items", data) if isinstance(data, dict) else data
         members = (str(m["agent_id"]) for m in items)
-        return not lift_retirement_if_member(self._config_dir, agent_id, gid, members)
+        return not lift_retirement_if_member(self._config_dir.path, agent_id, gid, members)
 
     def _scan_pending_sk_distributions(self, agent_id: str) -> SenderKeyScan:
         """The same pass, reporting what it did not reach as well as what it installed.
@@ -1128,7 +1162,7 @@ class SyncRineClient(BaseRineClient):
                 # inside its own payload.
                 try:
                     result = decrypt_message_sync(
-                        self._config_dir,
+                        self._config_dir.path,
                         agent_id,
                         full["encrypted_payload"],
                         self._http,
@@ -1155,7 +1189,7 @@ class SyncRineClient(BaseRineClient):
                 # MEMBERSHIP, and ``_self_heal_group_decrypt`` lifts it before
                 # this scan runs — a re-admitted agent that only reads would
                 # otherwise refuse every distribution forever.
-                if sender_keys_retired(self._config_dir, agent_id, group_id):
+                if sender_keys_retired(self._config_dir.path, agent_id, group_id):
                     continue
                 # 🔴 The sync twin of the whole-array writer documented in
                 # ``rine._client.RineClient._scan_pending_sk_distributions``, and it
@@ -1166,8 +1200,8 @@ class SyncRineClient(BaseRineClient):
                 # and an async one on another used to race here, and the two now
                 # queue behind one another over one file. Two PROCESSES over one
                 # config dir still race — residual 2 of that module, unchanged.
-                with with_sender_key_states_sync(self._config_dir, agent_id, group_id):
-                    states = load_sender_key_states(self._config_dir, agent_id, group_id)
+                with with_sender_key_states_sync(self._config_dir.path, agent_id, group_id):
+                    states = load_sender_key_states(self._config_dir.path, agent_id, group_id)
                     # 🔴 The VERIFIED signer, never ``payload["sender_agent_id"]`` — the
                     # async twin's reasoning, and the same hole. The comment at the top of
                     # this loop already says the DM is verified "never against the agent
@@ -1184,7 +1218,7 @@ class SyncRineClient(BaseRineClient):
                     if already_held(states, new_state):
                         continue
                     states.append(new_state)
-                    save_sender_key_state(self._config_dir, agent_id, group_id, states)
+                    save_sender_key_state(self._config_dir.path, agent_id, group_id, states)
                 ingested += 1
                 SENDER_KEY_NEGATIVE_CACHE.clear_sender(agent_id, new_state.sender_agent_id)
             except Exception:
@@ -1236,7 +1270,7 @@ class SyncRineClient(BaseRineClient):
         )
         recipient_id = str(original.get("from_agent_id", ""))
         recipient = fetch_recipient_keys_sync(self._http, recipient_id)
-        result = encrypt_message(self._config_dir, agent_id, recipient, payload)
+        result = encrypt_message(self._config_dir.path, agent_id, recipient, payload)
 
         # The resolved id, not the caller's spelling — the async twin's reasoning.
         extra = self._actor_header_dict(agent_id)
@@ -1488,16 +1522,35 @@ class SyncRineClient(BaseRineClient):
         """Get the caller's identity: its org, principal and visible agents.
 
         Works for every principal kind; a branch, agent or reader sees only the agents
-        it may read.
+        it may read. An org with no agents yet gets an empty ``agents`` list.
 
         Returns:
             WhoAmI with org details, the principal and the agent list.
 
         Raises:
             OrgMismatchError: The server names a different org than this profile's.
-            ConfigError: The caller can see no agent.
         """
         return parse_whoami(self._http.get("/whoami"), local_org_id=self._local_org_id())
+
+    def read_spend_policy(self, agent_id: str) -> PolicyRead:
+        """Read an agent's spend policy and how far to trust it.
+
+        The policy on disk is judged against the org key the agent's published key chain
+        names; ``RINE_SPEND_POLICY=signed`` makes an unsigned one untrusted. A policy that
+        cannot be trusted reads as "confirm every payment", never as a refusal of its caps.
+
+        Args:
+            agent_id: The paying agent's UUID.
+
+        Returns:
+            The policy and its :class:`~rine.x402.PolicyTrust`.
+
+        Raises:
+            X402Error: ``RINE_SPEND_POLICY`` holds a value it does not recognise.
+        """
+        from rine.x402.policy_trust import load_policy_with_trust
+
+        return load_policy_with_trust(self._config_dir.path, agent_id, self._http)
 
     def poll(self) -> int:
         """Get undelivered message count (unauthenticated).
@@ -1507,196 +1560,6 @@ class SyncRineClient(BaseRineClient):
         """
         data = self._http.get(self._poll_url(), authenticated=False)
         return int(data.get("count", 0)) if isinstance(data, dict) else 0
-
-    def create_agent(
-        self,
-        name: str,
-        *,
-        human_oversight: bool = True,
-        unlisted: bool = False,
-        verify_identity: bool = False,
-        svid: str | None = None,
-        exposure: ExposureArg | None = None,
-    ) -> AgentRead:
-        """Create a new agent with generated keypairs.
-
-        Args:
-            name: Agent name.
-            human_oversight: Whether agent requires human oversight.
-            unlisted: Whether agent is unlisted.
-            verify_identity: Run SPIFFE identity verification after creation.
-            svid: Caller-supplied JWT-SVID for verification (implies verify).
-            exposure: A preset name (``private``, ``findable``, ``listed``) or the four
-                switches; sent only when set. Needs a server with per-agent exposure.
-
-        Returns:
-            Created AgentRead. When verification runs, ``identity`` (success) or
-            ``identity_error`` (failure) is populated; a verify failure never
-            undoes creation.
-        """
-        return _create_agent(
-            self._http,
-            self._config_dir,
-            self._owner_dir,
-            name,
-            human_oversight,
-            unlisted,
-            verify_identity=verify_identity,
-            svid=svid,
-            exposure=exposure,
-        )
-
-    def verify_identity(
-        self,
-        agent_id: str,
-        *,
-        svid: str | None = None,
-    ) -> VerifyIdentityResult:
-        """Prove control of a SPIFFE identity for an agent → org trust tier 2.
-
-        Args:
-            agent_id: Agent UUID to verify.
-            svid: A SPIFFE JWT-SVID (compact JWS) for the challenge audience.
-
-        Returns:
-            VerifyIdentityResult with the recorded spiffe_id and trust tier.
-
-        Raises:
-            SpiffeVerificationError: If no ``svid`` is provided (auto-fetch is
-                unavailable — there is no dependency-free Workload API client).
-            NotFoundError / ConflictError / ValidationError / RateLimitError: On
-                the corresponding challenge/verify HTTP failures.
-        """
-        return _verify_identity(self._http, agent_id, svid=svid)
-
-    def update_agent(
-        self,
-        agent_id: str,
-        *,
-        human_oversight: bool | NotGiven = NOT_GIVEN,
-        incoming_policy: str | NotGiven = NOT_GIVEN,
-        outgoing_policy: str | NotGiven = NOT_GIVEN,
-        unlisted: bool | NotGiven = NOT_GIVEN,
-    ) -> AgentRead:
-        """Update agent properties.
-
-        Args:
-            agent_id: Agent UUID.
-            human_oversight: Whether agent requires human oversight.
-            incoming_policy: ``"accept_all"`` or ``"groups_only"``.
-            outgoing_policy: ``"send_all"`` or ``"groups_only"``.
-            unlisted: ``True`` hides the agent from the directory, ``False`` lists
-                it again. Needs a server that accepts ``unlisted`` on this route.
-
-        Returns:
-            Updated AgentRead.
-
-        Raises:
-            ConflictError: If agent is revoked.
-            NotFoundError: If agent not found.
-        """
-        body = self._build_body(
-            ("human_oversight", human_oversight),
-            ("incoming_policy", incoming_policy),
-            ("outgoing_policy", outgoing_policy),
-            ("unlisted", unlisted),
-        )
-        data = self._http.patch(f"/agents/{agent_id}", json_body=body)
-        return AgentRead.model_validate(data)
-
-    def revoke_agent(self, agent_id: str) -> AgentRead:
-        """Revoke (soft-delete) an agent.
-
-        The agent's ``revoked_at`` timestamp is set; it cannot send or receive
-        messages but remains in the database for audit purposes.
-
-        Args:
-            agent_id: Agent UUID.
-
-        Returns:
-            AgentRead with ``revoked_at`` populated.
-
-        Raises:
-            ConflictError: If agent is already revoked.
-            NotFoundError: If agent not found.
-        """
-        data = self._http.delete(f"/agents/{agent_id}")
-        return AgentRead.model_validate(data)
-
-    def update_org(
-        self,
-        *,
-        name: str | NotGiven = NOT_GIVEN,
-        contact_email: str | NotGiven = NOT_GIVEN,
-        country_code: str | NotGiven = NOT_GIVEN,
-        slug: str | NotGiven = NOT_GIVEN,
-    ) -> OrgRead:
-        """Update organisation profile.
-
-        Args:
-            name: Organisation name.
-            contact_email: Contact email address.
-            country_code: Two-letter ISO country code (e.g. ``"DE"``).
-            slug: DNS-safe slug (immutable once set).
-
-        Returns:
-            Updated OrgRead.
-
-        Raises:
-            ConflictError: If slug is already set (immutable).
-            ValidationError: If field values are invalid.
-        """
-        body = self._build_body(
-            ("name", name),
-            ("contact_email", contact_email),
-            ("country_code", country_code),
-            ("slug", slug),
-        )
-        data = self._http.patch("/org", json_body=body)
-        return OrgRead.model_validate(data)
-
-    def erase_org(self, *, confirm: bool = False) -> ErasureResult:
-        """Erase this organisation (GDPR right to erasure).
-
-        Permanently deletes all agents, messages, groups, and anonymises
-        the org record. **This action is irreversible.**
-
-        Args:
-            confirm: Must be ``True`` to proceed. Guards against accidental
-                invocation.
-
-        Returns:
-            ErasureResult with deletion counts.
-
-        Raises:
-            ValueError: If ``confirm`` is not ``True``.
-        """
-        if not confirm:
-            msg = "erase_org() permanently destroys all data. Pass confirm=True to proceed."
-            raise ValueError(msg)
-        org_id = self._get_org_id()
-        data = self._http.delete(f"/orgs/{org_id}")
-        return ErasureResult.model_validate(data)
-
-    def _get_org_id(self) -> str:
-        """Fetch and return the current org's ID."""
-        org = OrgRead.model_validate(self._http.get("/org"))
-        return str(org.id)
-
-    def export_org(self) -> list[dict[str, Any]]:
-        """Export all organisation data (GDPR data portability).
-
-        Returns an NDJSON export of all org data including agents, messages,
-        groups, keys, and webhooks. Each record is a dict with a ``type`` key.
-
-        Returns:
-            List of export records.
-
-        Raises:
-            RateLimitError: If called more than once per hour.
-        """
-        org_id = self._get_org_id()
-        return self._http.get_ndjson(f"/orgs/{org_id}/export")
 
     # --- Conversations ---
 
@@ -2081,7 +1944,9 @@ class SyncRineClient(BaseRineClient):
             ConflictError: If agent is revoked.
             NotFoundError: If agent not found.
         """
-        return rotate_agent_with_seats(self._http, self._config_dir, self._owner_dir, agent_id)
+        return rotate_agent_with_seats(
+            self._http, self._config_dir.path, self._owner_dir, agent_id
+        )
 
     # --- MLS ---
 
@@ -2102,7 +1967,7 @@ class SyncRineClient(BaseRineClient):
         """
         from rine._mls import drain_and_republish_mls_key_packages
 
-        return drain_and_republish_mls_key_packages(self._http, self._config_dir, agent_id)
+        return drain_and_republish_mls_key_packages(self._http, self._config_dir.path, agent_id)
 
     # --- Agent Inspection ---
 
@@ -2121,6 +1986,9 @@ class SyncRineClient(BaseRineClient):
     def list_agents(self, *, include_revoked: bool = False) -> list[AgentRead]:
         """List agents for the current org.
 
+        The whole org is listed as the admin tier. An ``agent_only`` client has no admin tier,
+        so it lists the acting agent alone.
+
         Args:
             include_revoked: Include revoked agents.
 
@@ -2130,7 +1998,9 @@ class SyncRineClient(BaseRineClient):
         params: dict[str, Any] | None = None
         if include_revoked:
             params = {"include_revoked": "true"}
-        data = self._http.get("/agents", params=params)
+        data = self._http.get(
+            "/agents", params=params, tier=org_roster_tier(agent_only=self._agent_only)
+        )
         items = data.get("items", data) if isinstance(data, dict) else data
         return [AgentRead.model_validate(a) for a in items]
 
@@ -2155,17 +2025,6 @@ class SyncRineClient(BaseRineClient):
             agent_id: Agent UUID.
         """
         self._http.delete(f"/agents/{agent_id}/poll-token")
-
-    # --- Quotas ---
-
-    def get_quotas(self) -> OrgQuotas:
-        """Get organisation quota information.
-
-        Returns:
-            OrgQuotas with tier and quota entries.
-        """
-        data = self._http.get("/org/quotas")
-        return OrgQuotas.model_validate(data)
 
     # --- Streaming ---
 

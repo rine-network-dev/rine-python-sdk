@@ -38,8 +38,17 @@ they are bound by a test rather than by an import.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from rine._resolve import parses_as_uuid
+from rine._seat_words import catch_up_note
 from rine.errors import ConfigError
+from rine.types import GroupCatchUp
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from rine.types import DecryptedMessage, ThreadEntry
 
 #: The refusal when a caller names both ways of reaching a transcript, or
 #: neither. One sentence for both mistakes, because both are the same mistake:
@@ -169,3 +178,23 @@ def group_transcript_path(group_id: str) -> str:
     therefore legitimately disagree on an old group.
     """
     return f"/groups/{group_id}/messages"
+
+
+def thread_catch_up_note(entries: Iterable[ThreadEntry | DecryptedMessage]) -> str | None:
+    """The one sentence a transcript or inbox read prints about its catch-up, else ``None``.
+
+    The row whose read advanced this agent's MLS state carries the result as
+    ``catch_up``. Commits applied sum across rows, the epoch is the latest
+    reported, and an eviction anywhere wins; the wording is
+    :func:`rine._seat_words.catch_up_note`'s, as ``foldCatchUps`` is in
+    ``rine-core``. That row is often a control frame a renderer hides, so pass
+    EVERY entry, never the ones kept.
+    """
+    reported = [e.catch_up for e in entries if e.catch_up is not None]
+    return catch_up_note(
+        GroupCatchUp(
+            processed=sum(c.processed for c in reported),
+            epoch=max((c.epoch for c in reported), default=0),
+            evicted=any(c.evicted for c in reported),
+        )
+    )

@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 
 from rine._agent_handles import label_own_agents_async, label_own_agents_sync
 from rine._constants import NOT_GIVEN, NotGiven
+from rine._resources.group_get import get_group, get_group_async
 from rine._resources.group_invites import (
     invite_agent,
     invite_agent_async,
@@ -429,6 +430,23 @@ class SyncGroups:
         groups = [GroupRead.model_validate(g) for g in items]
         label_own_agents_sync(self._client, groups)
         return groups
+
+    def get(self, group_ref: str, *, agent: str | None = None) -> GroupRead:
+        """Read one group.
+
+        Args:
+            group_ref: The group's handle, bare name or UUID, as any group verb takes it.
+            agent: Agent to act as; sent as ``X-Rine-Agent``.
+
+        Returns:
+            The GroupRead the reference names.
+
+        Raises:
+            NotFoundError: No group in the key's scope answers to the reference.
+            ConfigError: More than one does.
+            GroupIdentityMismatchError: A UUID read came back naming another group.
+        """
+        return get_group(self._client, group_ref, agent=agent)
 
     def update(
         self,
@@ -1038,6 +1056,23 @@ class AsyncGroups:
         groups = [GroupRead.model_validate(g) for g in items]
         await label_own_agents_async(self._client, groups)
         return groups
+
+    async def get(self, group_ref: str, *, agent: str | None = None) -> GroupRead:
+        """Read one group.
+
+        Args:
+            group_ref: The group's handle, bare name or UUID, as any group verb takes it.
+            agent: Agent to act as; sent as ``X-Rine-Agent``.
+
+        Returns:
+            The GroupRead the reference names.
+
+        Raises:
+            NotFoundError: No group in the key's scope answers to the reference.
+            ConfigError: More than one does.
+            GroupIdentityMismatchError: A UUID read came back naming another group.
+        """
+        return await get_group_async(self._client, group_ref, agent=agent)
 
     async def update(
         self,

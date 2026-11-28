@@ -394,9 +394,10 @@ def group_mls_init_in_flight(g: GroupRead) -> bool:
     of the fields, so it cannot drift away from the pair it sits between.
 
     This is a normal transient state of a healthy group, not a failure: a send
-    made during the window already takes the MLS branch, because the send path
-    asks :func:`group_accepts_mls_send_only`
-    (``rine._group_send.encrypt_for_group_sync``). A surface that renders a
+    made during the window raises :class:`~rine.errors.MlsInitInFlightError`,
+    because the send path asks :func:`group_accepts_mls_send_only`
+    (``rine._group_send.encrypt_for_group_sync``) and the group has no MLS state
+    to encrypt with yet. A surface that renders a
     group therefore has three cases, not two, and rendering this one
     "sender-key" says the opposite of what the group is doing.
 

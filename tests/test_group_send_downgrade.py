@@ -24,7 +24,7 @@ from rine._crypto.sender_keys_helpers import save_sender_key_state
 from rine._group_send import encrypt_for_group_sync
 from rine._mls.binding import open_mls_client
 from rine._mls.group_access import mls_group_id_bytes, note_mls_state_changed
-from rine.errors import DOWNGRADE_REFUSED_CODE, MlsDowngradeError
+from rine.errors import DOWNGRADE_REFUSED_CODE, MlsDowngradeError, MlsInitInFlightError
 from rine.testing import WORLD
 
 SENDER = "11111111-1111-1111-1111-111111111111"
@@ -175,15 +175,23 @@ class TestSendKeepsWorkingWhereItShould:
 class TestSendPredicateDrivesTheBranch:
     """The send question is ``group_accepts_mls_send_only``, not the latch."""
 
-    @pytest.mark.parametrize(
-        ("overrides", "why"),
-        [
-            ({"mls_group_id": "opaque-latch"}, "latched"),
-            ({"mls_pending": True}, "init in flight"),
-        ],
-    )
-    def test_encrypt_for_group_sync_when_group_accepts_mls_only_never_makes_a_sender_key(
-        self, sender_keys, sender_key_spy, monkeypatch, overrides, why
+    def test_encrypt_for_group_sync_when_the_init_is_in_flight_then_it_refuses_before_any_key_or_commit(
+        self, sender_keys, sender_key_spy, monkeypatch
+    ):
+        def _no_mls_encrypt(*_args, **_kwargs):
+            raise AssertionError("an init in flight has no MLS state to encrypt with")
+
+        monkeypatch.setattr("rine._mls.messages.encrypt_mls_group_message", _no_mls_encrypt)
+        server = _Server(_group(mls_pending=True))
+
+        with pytest.raises(MlsInitInFlightError) as excinfo:
+            encrypt_for_group_sync(server, sender_keys, SENDER, GROUP_HANDLE, PAYLOAD)
+
+        assert excinfo.value.group_handle == GROUP_HANDLE
+        assert sender_key_spy.calls == 0
+
+    def test_encrypt_for_group_sync_when_group_is_latched_never_makes_a_sender_key(
+        self, sender_keys, sender_key_spy, monkeypatch
     ):
         seen: dict[str, Any] = {}
 
@@ -194,11 +202,11 @@ class TestSendPredicateDrivesTheBranch:
             return _MlsResult()
 
         monkeypatch.setattr("rine._mls.messages.encrypt_mls_group_message", _fake_mls_encrypt)
-        server = _Server(_group(**overrides))
+        server = _Server(_group(mls_group_id="opaque-latch"))
 
         result, group = encrypt_for_group_sync(server, sender_keys, SENDER, GROUP_HANDLE, PAYLOAD)
 
-        assert sender_key_spy.calls == 0, f"a group that is {why} must not fan out a sender key"
+        assert sender_key_spy.calls == 0, "a latched group must not fan out a sender key"
         assert result.encryption_version == "mls-v1"
         assert str(group.id) == GROUP_ID
         assert seen["group_id"] == GROUP_ID

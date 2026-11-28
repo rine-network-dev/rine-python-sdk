@@ -75,7 +75,9 @@ class PaymentPolicy:
 
     On-disk JSON uses the camelCase keys of the TS reference so the file is
     interoperable across SDKs: ``perTxCap``, ``dailyCap``, ``allowedAssets``,
-    ``allowedNetworks``, ``autoPayThreshold``.
+    ``allowedNetworks``, ``autoPayThreshold``, and the optional ``autoPay``
+    (default true; false means never pay without asking) and ``allowRepay``
+    (default false; true lets a quote already paid be paid again).
     """
 
     per_tx_cap: str
@@ -83,6 +85,8 @@ class PaymentPolicy:
     allowed_assets: list[str]
     allowed_networks: list[str]
     auto_pay_threshold: str
+    auto_pay: bool = True
+    allow_repay: bool = False
 
     def to_json(self) -> dict[str, Any]:
         """Serialise to the interoperable camelCase on-disk shape."""
@@ -92,6 +96,8 @@ class PaymentPolicy:
             "allowedAssets": list(self.allowed_assets),
             "allowedNetworks": list(self.allowed_networks),
             "autoPayThreshold": self.auto_pay_threshold,
+            "autoPay": self.auto_pay,
+            "allowRepay": self.allow_repay,
         }
 
     @classmethod
@@ -103,4 +109,6 @@ class PaymentPolicy:
             allowed_assets=list(data["allowedAssets"]),
             allowed_networks=list(data["allowedNetworks"]),
             auto_pay_threshold=data["autoPayThreshold"],
+            auto_pay=data.get("autoPay", True),
+            allow_repay=data.get("allowRepay", False),
         )

@@ -34,7 +34,7 @@ from rine._crypto.keys import load_agent_keys, make_kid
 from rine._crypto.message import encrypt_message
 from rine._group_send import encrypt_for_group_sync
 from rine._http import SyncHttpClient
-from rine.errors import CryptoError
+from rine.errors import MlsInitInFlightError
 from rine.testing import WORLD, write_agent_identity
 from tests.conftest import recipient_view
 
@@ -504,7 +504,7 @@ class TestGroupSendRoutesMlsAwayFromSenderKeys:
 
         http = _make_http_client(tmp_config_dir)
         try:
-            with pytest.raises(CryptoError, match=GROUP_ID):
+            with pytest.raises(MlsInitInFlightError, match=GROUP_HANDLE):
                 encrypt_for_group_sync(http, tmp_config_dir, AGENT_ID, GROUP_HANDLE, {"a": 1})
         finally:
             http.close()

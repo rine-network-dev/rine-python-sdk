@@ -37,7 +37,7 @@ def _uploader_keys(
 ) -> VerifiedAgentKeys:
     """The uploader's chain-verified keys; only the signing key matters to an escrow open."""
     return VerifiedAgentKeys(
-        agent_id, org_id, branch, key_gen, signing_public_key, b"", b"", b"", **over
+        agent_id, org_id, branch, key_gen, signing_public_key, b"", b"", b"", b"", **over
     )
 
 

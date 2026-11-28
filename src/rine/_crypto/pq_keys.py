@@ -14,8 +14,9 @@ from __future__ import annotations
 
 import os
 
-from rine._config import UPGRADE_DETAIL, _write_atomic, keys_dir
+from rine._config import _write_atomic, keys_dir
 from rine._crypto import _mldsa, _mlkem
+from rine._crypto.upgrade_detail import UPGRADE_DETAIL
 from rine._utils import from_base64url, to_base64url
 from rine.errors import CryptoError
 

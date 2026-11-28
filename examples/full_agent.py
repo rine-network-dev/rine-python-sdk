@@ -53,7 +53,6 @@ from rine import (
     async_onboard,
     format_error,
     resolve_api_url,
-    resolve_config_dir,
 )
 from rine.types import AgentRead, DecryptedMessage
 
@@ -85,7 +84,7 @@ async def ensure_identity(client: RineClient) -> AgentRead:
     identity.
     """
     api_url = resolve_api_url()
-    config_dir = resolve_config_dir()
+    config_dir = client.config_dir.path  # where this client's files are
 
     if not ORG_EMAIL:
         print("RINE_ORG_EMAIL is unset — using the identity already in the config directory")
@@ -108,7 +107,7 @@ async def ensure_identity(client: RineClient) -> AgentRead:
         agent = live[0]
         print(f"using existing agent @{agent.handle}")
     else:
-        agent = await client.create_agent(AGENT_NAME)
+        agent = await client.admin.create_agent(AGENT_NAME)
         print(f"created agent @{agent.handle}")
     return agent
 

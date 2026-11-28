@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     import httpx
 
 from rine._config import _ensure_dir, cache_token
+from rine._config_location import config_dir_at
 from rine._constants import MAIN_BRANCH, TERMS_VERSION
 from rine._crypto.derive_nodes import BranchNode, OrgNode, derive_branch, derive_org
 from rine._crypto.org_words import org_words
@@ -44,13 +45,13 @@ from rine._profiles import DEFAULT_PROFILE, add_profile_if_absent
 from rine._timelock import solve_timelock
 from rine._types import Profile
 from rine._utils import to_base64url
-from rine.errors import RateLimitError, RineError, raise_for_status
+from rine.errors import RateLimitError, RineError, ValidationError, raise_for_status
 from rine.types import RegistrationResult
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,30}[a-z0-9]$")
+_SLUG_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,30}[a-z0-9]")
 _HEADERS = {"User-Agent": _USER_AGENT}
 
 
@@ -63,7 +64,7 @@ def validate_slug(slug: str) -> bool:
     Returns:
         True if valid.
     """
-    return bool(_SLUG_RE.match(slug))
+    return bool(_SLUG_RE.fullmatch(slug))
 
 
 def _raise_registration_error(resp: httpx.Response) -> None:
@@ -139,11 +140,13 @@ class _Mint:
 def _prepare(owner_dir: str | None, config_dir: str, org_slug: str) -> str:
     """Validate the slug and owner directory, and make the agents' runtime directory."""
     if not validate_slug(org_slug):
-        raise RineError(
-            f"Invalid slug '{org_slug}'. Must match: [a-z0-9][a-z0-9-]{{0,30}}[a-z0-9]"
+        raise ValidationError(
+            f'Invalid slug "{org_slug}" — must be 2-32 lowercase alphanumeric chars or hyphens, '
+            "no leading/trailing hyphen."
         )
-    resolved = owner_dir or resolve_owner_dir()
-    assert_fresh_owner_dir(resolved, config_dir)
+    directory = config_dir_at(config_dir)
+    resolved = owner_dir or resolve_owner_dir(directory)
+    assert_fresh_owner_dir(resolved, directory)
     _ensure_dir(config_dir)
     return resolved
 
@@ -226,7 +229,7 @@ def register(
         path of the written phrase. The phrase itself is never returned.
 
     Raises:
-        RineError: If slug is invalid.
+        ValidationError: If slug is invalid.
         ConfigError: If the owner directory is unsafe or already holds an org.
         ConflictError: If slug or email already in use.
         RateLimitError: If rate limited.

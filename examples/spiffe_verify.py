@@ -27,7 +27,7 @@ from rine.errors import SpiffeVerificationError
 
 async def verify_at_creation(client: RineClient, svid: str) -> None:
     """Verify as part of creating a new agent."""
-    agent = await client.create_agent("verified-agent", verify_identity=True, svid=svid)
+    agent = await client.admin.create_agent("verified-agent", verify_identity=True, svid=svid)
     if agent.identity is not None:
         print(
             f"created {agent.handle}: spiffe_id={agent.identity.spiffe_id} "
@@ -41,7 +41,7 @@ async def verify_at_creation(client: RineClient, svid: str) -> None:
 async def verify_existing_agent(client: RineClient, agent_id: str, svid: str) -> None:
     """Upgrade an already-existing agent's trust tier."""
     try:
-        result = await client.verify_identity(agent_id, svid=svid)
+        result = await client.admin.verify_identity(agent_id, svid=svid)
     except SpiffeVerificationError as exc:
         # exc.reason is machine-readable: "no-svid" or "autofetch-unavailable".
         print(f"verification could not run: {exc.reason} — {exc}")

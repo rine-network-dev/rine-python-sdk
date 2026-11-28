@@ -1,7 +1,7 @@
-"""Configuration directory resolution and the token cache.
+"""API URL resolution, the files a config dir holds, and the token cache.
 
-Priority: ``RINE_CONFIG_DIR`` env > ``~/.config/rine`` > ``.rine/`` in cwd. A
-directory is discovered by its ``profiles.json`` (see :mod:`rine._profiles`).
+Which config dir a process acts from is :func:`rine._config_dir.resolve_config_dir`; a directory
+is discovered by its ``profiles.json`` (see :mod:`rine._profiles`).
 """
 
 from __future__ import annotations
@@ -13,70 +13,9 @@ from typing import TYPE_CHECKING, Any
 
 from rine._atomic_file import write_via_temp
 from rine._constants import DEFAULT_API_URL, TOKEN_REFRESH_MARGIN
-from rine.errors import ConfigError
 
 if TYPE_CHECKING:
     from rine._types import CachedToken
-
-PROFILES_FILE = "profiles.json"
-RETIRED_SIGN_IN_FILE = "credentials.json"
-
-UPGRADE_DETAIL = (
-    "This rine account uses the retired client_secret sign-in. rine now derives every key "
-    "from an org root with a recovery phrase. Upgrade your rine package to the latest "
-    "version and run onboarding again; your previous org and its messages are not carried over."
-)
-
-
-def refuse_retired_sign_in(config_dir: str) -> None:
-    """Stop at a dir that holds only the retired sign-in file, with the upgrade text.
-
-    Raises:
-        ConfigError: ``config_dir`` has ``credentials.json`` and no ``profiles.json``.
-    """
-    if os.path.isfile(os.path.join(config_dir, RETIRED_SIGN_IN_FILE)) and not os.path.isfile(
-        os.path.join(config_dir, PROFILES_FILE)
-    ):
-        raise ConfigError(UPGRADE_DETAIL)
-
-
-def resolve_config_dir() -> str:
-    """Resolve the Rine runtime config directory.
-
-    Priority:
-        1. ``RINE_CONFIG_DIR`` environment variable
-        2. ``~/.config/rine`` (if it contains ``profiles.json``)
-        3. ``.rine/`` in current working directory (if it contains ``profiles.json``)
-
-    A candidate that holds the retired ``credentials.json`` and no
-    ``profiles.json`` stops discovery with the upgrade text; it is never
-    silently skipped.
-
-    Returns:
-        Absolute path to the config directory.
-
-    Raises:
-        ConfigError: A candidate holds only the retired sign-in file.
-    """
-    env_dir = os.environ.get("RINE_CONFIG_DIR")
-    if env_dir:
-        refuse_retired_sign_in(env_dir)
-        return os.path.abspath(env_dir)
-
-    xdg_dir = os.path.expanduser("~/.config/rine")
-    cwd_dir = os.path.join(os.getcwd(), ".rine")
-    for d in (xdg_dir, cwd_dir):
-        refuse_retired_sign_in(d)
-        if os.path.isfile(os.path.join(d, PROFILES_FILE)):
-            return d
-
-    # Return first writable candidate
-    for d in (xdg_dir, cwd_dir):
-        parent = os.path.dirname(d)
-        if os.path.isdir(parent) and os.access(parent, os.W_OK):
-            return d
-
-    return cwd_dir
 
 
 def resolve_api_url() -> str:
@@ -90,18 +29,37 @@ def resolve_api_url() -> str:
 
 
 def _ensure_dir(path: str) -> None:
-    """Create directory with 0o700 permissions if it doesn't exist."""
-    os.makedirs(path, mode=0o700, exist_ok=True)
+    """Create ``path`` and every missing level above it at 0o700.
+
+    ``os.makedirs(mode=)`` gives the mode to the leaf only and leaves the parents it creates at
+    the umask default, so each level is made on its own. A directory that already exists keeps
+    its mode.
+    """
+    missing: list[str] = []
+    level = path
+    while level and not os.path.isdir(level):
+        missing.append(level)
+        parent = os.path.dirname(level)
+        if parent == level:
+            break
+        level = parent
+    for level in reversed(missing):
+        try:
+            os.mkdir(level, 0o700)
+        except FileExistsError:
+            if not os.path.isdir(level):
+                raise
 
 
-def _write_atomic(path: str, content: str) -> None:
+def _write_atomic(path: str, content: str, *, sync_dir: bool = False) -> None:
     """Write content atomically: a 0o600 temp file, fsynced, then renamed over ``path``.
 
     The fsync puts the bytes on disk before the rename, so a crash never leaves the
-    target empty; any failure removes the temp file.
+    target empty; any failure removes the temp file. ``sync_dir`` also makes the new
+    name durable (see :func:`rine._atomic_file.write_via_temp`).
     """
     _ensure_dir(os.path.dirname(path))
-    write_via_temp(path, lambda handle: handle.write(content.encode("utf-8")))
+    write_via_temp(path, lambda handle: handle.write(content.encode("utf-8")), sync_dir=sync_dir)
 
 
 def load_token_cache(config_dir: str) -> dict[str, CachedToken]:
@@ -118,7 +76,7 @@ def load_token_cache(config_dir: str) -> dict[str, CachedToken]:
         with open(path) as f:
             data: Any = json.load(f)
         return data if isinstance(data, dict) else {}
-    except (FileNotFoundError, json.JSONDecodeError):
+    except (FileNotFoundError, json.JSONDecodeError, RecursionError):
         return {}
 
 

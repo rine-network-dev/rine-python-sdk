@@ -113,3 +113,26 @@ def test_refusal_never_echoes_the_word() -> None:
     with pytest.raises(UnknownWordError) as excinfo:
         entropy_from_phrase(entry["input"])
     assert "abandonx" not in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    ("prefix", "fault"),
+    [
+        ("wrong word count", "word_count"),
+        ("unknown word at position", "unknown_word"),
+        ("bad checksum", "bad_checksum"),
+    ],
+)
+def test_refusal_names_its_fault_as_the_typescript_sdk_does(prefix: str, fault: str) -> None:
+    """Each refusal carries the same ``fault`` string as TS ``PhraseError.fault``."""
+    entry = next(e for e in _phrases()["refused"] if e["error_prefix"].startswith(prefix))
+    with pytest.raises(PhraseError) as excinfo:
+        entropy_from_phrase(entry["input"])
+    assert excinfo.value.fault == fault
+
+
+def test_root_of_the_wrong_length_is_a_bad_length_fault() -> None:
+    """A root that is not 32 bytes is a ``PhraseError`` with fault ``bad_length``."""
+    with pytest.raises(PhraseError) as excinfo:
+        phrase_from_entropy(bytes(16))
+    assert excinfo.value.fault == "bad_length"

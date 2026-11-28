@@ -14,7 +14,8 @@ from rine.types import DecryptedMessage
 from rine.x402.errors import X402Error, X402ErrorCode
 from rine.x402.flow import prepare_payment
 from rine.x402.journal import read_daily_spent
-from rine.x402.policy import save_policy
+from rine.x402.policy import load_policy, save_policy
+from rine.x402.policy_trust import PolicyRead, PolicyTrust
 from rine.x402.types import X402_QUOTE_REF_KEY, PaymentPolicy
 
 BASE = "eip155:8453"
@@ -75,6 +76,11 @@ def _setup(tmp_path, **policy_overrides) -> str:
     return agent_id
 
 
+def _read(tmp_path, agent_id: str) -> PolicyRead:
+    """The policy on disk as a payer that checked it would hold it (nothing signed)."""
+    return PolicyRead(load_policy(str(tmp_path), agent_id), PolicyTrust.UNSIGNED)
+
+
 def test_prepare_payment_when_payable_returns_signed_submitted_message(tmp_path) -> None:
     """Prepare payment when payable returns signed submitted message."""
     agent_id = _setup(tmp_path)
@@ -85,6 +91,7 @@ def test_prepare_payment_when_payable_returns_signed_submitted_message(tmp_path)
         quote=_quote("500000"),
         now=1_700_000_000,
         nonce=bytes(32),
+        policy_read=_read(tmp_path, agent_id),
     )
     assert prepared.message.message_type == MessageType.X402_PAYMENT
     assert prepared.message.payload["payload"]["signature"].startswith("0x")
@@ -103,6 +110,7 @@ def test_prepare_payment_when_add_marker_false_emits_no_marker(tmp_path) -> None
         now=1_700_000_000,
         nonce=bytes(32),
         add_marker=False,
+        policy_read=_read(tmp_path, agent_id),
     )
     assert sealed.message.metadata == {}
     marked = prepare_payment(
@@ -112,6 +120,7 @@ def test_prepare_payment_when_add_marker_false_emits_no_marker(tmp_path) -> None
         quote=_quote("500000"),
         now=1_700_000_000,
         nonce=bytes(32),
+        policy_read=_read(tmp_path, agent_id),
     )
     assert marked.message.metadata != {}  # default stays opt-out (marker present)
 
@@ -128,6 +137,7 @@ def test_prepare_payment_stamps_message_id_as_signed_quote_ref(tmp_path) -> None
         message_id=str(quote.id),
         now=1_700_000_000,
         nonce=bytes(32),
+        policy_read=_read(tmp_path, agent_id),
     )
     assert prepared.message.payload["extensions"][X402_QUOTE_REF_KEY] == str(quote.id)
 
@@ -142,6 +152,7 @@ def test_prepare_payment_without_message_id_leaves_payment_unbound(tmp_path) -> 
         quote=_quote("500000"),
         now=1_700_000_000,
         nonce=bytes(32),
+        policy_read=_read(tmp_path, agent_id),
     )
     assert X402_QUOTE_REF_KEY not in prepared.message.payload["extensions"]
 
@@ -156,6 +167,7 @@ def test_prepare_payment_when_over_threshold_not_auto_payable(tmp_path) -> None:
         quote=_quote("2000000"),
         now=1_700_000_000,
         nonce=bytes(32),
+        policy_read=_read(tmp_path, agent_id),
     )
     assert prepared.auto_payable is False  # 2.00 > 1.00 threshold, still within caps
 
@@ -165,7 +177,13 @@ def test_prepare_payment_when_no_policy_denies(tmp_path) -> None:
     agent_id = str(uuid4())
     save_wallet_key(str(tmp_path), agent_id, KEY)  # wallet but no policy
     with pytest.raises(X402Error) as exc:
-        prepare_payment(str(tmp_path), agent_id, _pr("100000"), quote=_quote("100000"))
+        prepare_payment(
+            str(tmp_path),
+            agent_id,
+            _pr("100000"),
+            quote=_quote("100000"),
+            policy_read=_read(tmp_path, agent_id),
+        )
     assert exc.value.code == X402ErrorCode.NO_ACCEPTABLE_REQUIREMENT
 
 
@@ -179,6 +197,7 @@ def test_prepare_payment_reserves_journal_at_signing(tmp_path) -> None:
         quote=_quote("500000"),
         now=1_700_000_000,
         nonce=bytes(32),
+        policy_read=_read(tmp_path, agent_id),
     )
     # Fail-closed: the budget is spent at signing, before any transmit.
     assert read_daily_spent(str(tmp_path), agent_id, 1_700_000_000) == 500_000
@@ -196,6 +215,7 @@ def test_prepare_payment_when_same_message_id_twice_raises_already_paid(tmp_path
         message_id=str(quote.id),
         now=1_700_000_000,
         nonce=bytes(32),
+        policy_read=_read(tmp_path, agent_id),
     )
     with pytest.raises(X402Error) as exc:
         prepare_payment(
@@ -206,6 +226,7 @@ def test_prepare_payment_when_same_message_id_twice_raises_already_paid(tmp_path
             message_id=str(quote.id),
             now=1_700_000_000,
             nonce=bytes(32),
+            policy_read=_read(tmp_path, agent_id),
         )
     assert exc.value.code == X402ErrorCode.ALREADY_PAID
     # Only one debit landed — the refused replay left the journal untouched.
@@ -226,6 +247,7 @@ def test_prepare_payment_when_force_bypasses_already_paid(tmp_path) -> None:
             force=True,
             now=1_700_000_000,
             nonce=bytes(32),
+            policy_read=_read(tmp_path, agent_id),
         )
     assert read_daily_spent(str(tmp_path), agent_id, 1_700_000_000) == 1_000_000
 
@@ -254,6 +276,7 @@ def test_prepare_payment_when_quote_sender_not_verified_refuses_before_signing(
             quote=_quote("500000", status),
             now=1_700_000_000,
             nonce=bytes(32),
+            policy_read=_read(tmp_path, agent_id),
         )
     assert exc.value.code == code
     assert exc.value.details == {"verification_status": status}
@@ -282,6 +305,7 @@ def test_prepare_payment_when_unverifiable_quote_cannot_pass_on_retry_refuses_as
             quote=_quote("500000", "unverifiable", **overrides),
             now=1_700_000_000,
             nonce=bytes(32),
+            policy_read=_read(tmp_path, agent_id),
         )
     assert exc.value.code == X402ErrorCode.INAUTHENTIC_SENDER
     assert read_daily_spent(str(tmp_path), agent_id, 1_700_000_000) == 0
@@ -292,7 +316,12 @@ def test_prepare_payment_when_requirement_is_not_the_quotes_refuses_before_debit
     agent_id = _setup(tmp_path)
     with pytest.raises(X402Error) as exc:
         prepare_payment(
-            str(tmp_path), agent_id, _pr("900000"), quote=_quote("500000"), now=1_700_000_000
+            str(tmp_path),
+            agent_id,
+            _pr("900000"),
+            quote=_quote("500000"),
+            now=1_700_000_000,
+            policy_read=_read(tmp_path, agent_id),
         )
     assert exc.value.code == X402ErrorCode.REQUIREMENT_MISMATCH
     assert read_daily_spent(str(tmp_path), agent_id, 1_700_000_000) == 0
@@ -309,6 +338,7 @@ def test_prepare_payment_when_message_id_is_not_the_quotes_refuses_before_debit(
             quote=_quote("500000"),
             message_id=str(uuid4()),
             now=1_700_000_000,
+            policy_read=_read(tmp_path, agent_id),
         )
     assert exc.value.code == X402ErrorCode.REQUIREMENT_MISMATCH
     assert read_daily_spent(str(tmp_path), agent_id, 1_700_000_000) == 0
@@ -320,5 +350,12 @@ def test_prepare_payment_when_verified_quote_failed_to_decrypt_refuses(tmp_path)
     quote = _quote("500000")
     quote.decrypt_error = "payload did not open"
     with pytest.raises(X402Error) as exc:
-        prepare_payment(str(tmp_path), agent_id, _pr("500000"), quote=quote, now=1_700_000_000)
+        prepare_payment(
+            str(tmp_path),
+            agent_id,
+            _pr("500000"),
+            quote=quote,
+            now=1_700_000_000,
+            policy_read=_read(tmp_path, agent_id),
+        )
     assert exc.value.code == X402ErrorCode.INAUTHENTIC_SENDER

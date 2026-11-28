@@ -97,7 +97,9 @@ class Peer:
 
     def admit(self, newcomer: Peer) -> None:
         """Add a later joiner's (agent id, leaf key) pair to this peer's allowed set."""
-        self.allowed.insert(credential_identity(newcomer.agent_id), newcomer.keys.mls.public_key, 0)
+        self.allowed.insert(
+            credential_identity(newcomer.agent_id), newcomer.keys.mls.public_key, 0
+        )
 
     def found(self, *key_packages: bytes):
         """Found the group, admitting each supplied KeyPackage."""
@@ -868,7 +870,11 @@ class TestRowsSeenTwice:
         first = sync_client.thread(CONVERSATION_ID)
 
         assert first[0].text == "hello group"
-        assert sync_client.thread(CONVERSATION_ID) == first
+        # The re-read is answered from the memo, which applies no commits, so only the first
+        # read can report a catch-up.
+        assert sync_client.thread(CONVERSATION_ID) == [
+            entry.model_copy(update={"catch_up": None}) for entry in first
+        ]
 
 
 class TestTheOnDiskReadCacheOnTheMlsPath:
@@ -1376,3 +1382,44 @@ class TestAReadSaysWhatItDidToTheGroupState:
         assert first.catch_up is not None
         assert again.plaintext == first.plaintext
         assert again.catch_up is None
+
+
+class TestARecoveredReadThatStillFailsSaysWhatTheRecoveryDid:
+    """The recovery sync ran before the retry that failed, so its result stands.
+
+    The sync is the one most likely to have applied a backlog or evicted this
+    agent. The core, the group fetch and the sync are faked (they are what
+    throws or answers); the failure chain, the client's degrade path and the
+    row's ``catch_up`` run for real.
+    """
+
+    @respx.mock
+    def test_read_when_the_retry_after_recovery_throws_then_the_row_reports_the_eviction(
+        self, sync_client, tmp_config_dir, agent_id, other_agent_id, monkeypatch
+    ):
+        from rine._mls import messages as mls_messages
+        from rine._mls.sync import MlsSyncResult
+
+        _mock_token()
+        _mock_agents(agent_id)
+        _mock_message_routes(agent_id, _mls_row(to_base64url(b"\x01sealed"), other_agent_id))
+        attempts = iter([NoMlsGroupStateError(GROUP_ID), CryptoError("still unreadable")])
+
+        def decrypt(*_args):
+            raise next(attempts)
+
+        monkeypatch.setattr(mls_messages, "_decrypt", decrypt)
+        monkeypatch.setattr(mls_messages, "read_group", lambda *_a: object())
+        monkeypatch.setattr(
+            mls_messages,
+            "_recover",
+            lambda *_a: MlsSyncResult(epoch=12, processed=4, evicted=True),
+        )
+
+        msg = sync_client.read(MESSAGE_ID)
+
+        assert msg.plaintext is None
+        assert msg.decrypt_error is not None
+        assert msg.catch_up is not None
+        assert (msg.catch_up.processed, msg.catch_up.epoch) == (4, 12)
+        assert msg.catch_up.evicted is True

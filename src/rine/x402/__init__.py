@@ -70,6 +70,17 @@ from rine.x402.policy import (
     save_policy,
     validate_policy,
 )
+from rine.x402.policy_trust import (
+    SPEND_POLICY_ENV,
+    PayConfirm,
+    PolicyRead,
+    PolicyTrust,
+    SpendPolicyMode,
+    load_policy_with_trust,
+    load_policy_with_trust_async,
+    payment_confirm_reason,
+    spend_policy_mode_from_env,
+)
 from rine.x402.quote_ref import ReferencedQuote, load_referenced_quote
 from rine.x402.reconcile import reconcile_payment
 from rine.x402.sender_guard import require_payable
@@ -79,7 +90,12 @@ from rine.x402.types import (
     X402_RAIL,
     X402_SUPPORTED_SCHEMES,
     X402_VERSION,
+    Eip3009Authorization,
+    PaymentPayload,
     PaymentPolicy,
+    PaymentRequired,
+    PaymentRequirements,
+    SettlementResponse,
     X402Mode,
     X402Status,
 )
@@ -92,7 +108,12 @@ __all__ = [
     "load_wallet_key",
     "derive_evm_address",
     # Types & constants
+    "Eip3009Authorization",
+    "PaymentPayload",
     "PaymentPolicy",
+    "PaymentRequired",
+    "PaymentRequirements",
+    "SettlementResponse",
     "X402Status",
     "X402Mode",
     "X402_METADATA_KEY",
@@ -118,6 +139,15 @@ __all__ = [
     "validate_policy",
     "load_policy",
     "save_policy",
+    "SPEND_POLICY_ENV",
+    "PayConfirm",
+    "PolicyRead",
+    "PolicyTrust",
+    "SpendPolicyMode",
+    "load_policy_with_trust",
+    "load_policy_with_trust_async",
+    "payment_confirm_reason",
+    "spend_policy_mode_from_env",
     "read_daily_spent",
     "record_spend",
     "reserve_spend",

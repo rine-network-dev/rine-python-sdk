@@ -38,15 +38,27 @@ def test_escrow_sweep_agent_when_an_agent_profile_resolves_then_it_is_that_agent
         assert client._escrow_sweep_agent() == AGENT
 
 
-def test_escrow_sweep_agent_when_the_org_root_resolves_then_every_local_agent_may_be_swept(
+def test_escrow_sweep_agent_when_only_the_org_root_resolves_then_every_local_agent_may_be_swept(
     tmp_path: Path,
 ) -> None:
     """An org principal may act for any of its agents."""
     write_owner(str(tmp_path / "owner"))
-    write_agent_identity(str(tmp_path / "cfg"), AGENT)
 
     with _client(tmp_path / "cfg", tmp_path / "owner") as client:
         assert client._escrow_sweep_agent() is None
+
+
+def test_identity_when_the_dir_holds_an_agent_then_the_root_is_never_read(
+    tmp_path: Path,
+) -> None:
+    """A dir with an agent profile signs as the agent, so a corrupt root.key goes unread."""
+    write_agent_identity(str(tmp_path / "cfg"), AGENT)
+    write_owner(str(tmp_path / "owner"))
+    (tmp_path / "owner" / "root.key").write_text("corrupt\n")
+
+    with _client(tmp_path / "cfg", tmp_path / "owner") as client:
+        assert client._escrow_sweep_agent() == AGENT
+        assert client._local_org_id() == WORLD.org_id
 
 
 def test_escrow_sweep_agent_when_no_identity_resolves_then_it_is_none(tmp_path: Path) -> None:

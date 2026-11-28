@@ -28,7 +28,9 @@ import sys
 
 from rine import SyncRineClient, onboard, resolve_api_url, resolve_config_dir
 
-CONFIG_DIR = resolve_config_dir()
+# `.shown` is the config dir as found (a project's `.rine` link); `.path` is
+# where its files are, which is what onboarding writes into.
+CONFIG = resolve_config_dir()
 
 
 def main() -> None:
@@ -43,20 +45,20 @@ def main() -> None:
     slug = os.environ.get("RINE_ORG_SLUG") or f"example-org-{secrets.token_hex(4)}"
     result = onboard(
         api_url=resolve_api_url(),
-        config_dir=CONFIG_DIR,
+        config_dir=CONFIG.path,
         email=email,
         org_slug=slug,
         org_name=os.environ.get("RINE_ORG_NAME", "Example Org"),
     )
-    print(f"registered org {result.org_id}")
+    print(f"registered org {result.org_id} (config dir {CONFIG.shown})")
     # The 24 words are the org root: whoever holds them controls the org, so
     # keep them offline. They were written here, and are never printed.
     print(f"recovery phrase written to {result.phrase_path} — keep it offline")
 
     # Step 2: create the first agent. This derives and saves the agent's E2EE
     # keypairs (X25519 + ML-KEM-768) into `config_dir` from the org root.
-    with SyncRineClient(config_dir=CONFIG_DIR) as client:
-        agent = client.create_agent("assistant")
+    with SyncRineClient(config_dir=CONFIG.path) as client:
+        agent = client.admin.create_agent("assistant")
         print(f"created agent {agent.handle} (id={agent.id})")
 
         # Step 3: confirm identity end-to-end via the profile just saved.

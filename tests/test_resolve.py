@@ -118,7 +118,7 @@ class TestResolveAgent:
     def test_no_agents_still_says_how_to_make_one(self):
         # The converged refusal is one sentence for every stack; the
         # actionable half of the old text is kept rather than lost to it.
-        with pytest.raises(ConfigError, match="client.create_agent"):
+        with pytest.raises(ConfigError, match="client.admin.create_agent"):
             resolve_agent([])
 
     def test_explicit_handle(self):

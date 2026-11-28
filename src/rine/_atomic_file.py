@@ -26,14 +26,18 @@ def write_via_temp(
     path: str,
     fill: Callable[[BinaryIO], object],
     place: Callable[[str, str], object] | None = None,
+    *,
+    sync_dir: bool = False,
 ) -> None:
     """Fill a temp file beside ``path``, make it durable, then ``place`` it at ``path``.
 
     The temp is created exclusively with mode 0o600 under a random name, so its
     bytes are never readable at the umask default and two writers never share
     it. It is flushed and fsynced before ``place(temp, path)`` runs (``os.replace``
-    by default), so a crash never leaves ``path`` empty. The temp is removed if
-    anything fails.
+    by default), so a crash never leaves ``path`` empty. ``sync_dir`` also fsyncs the directory
+    afterwards, so the new name survives a power loss too; it costs one more disk flush per
+    write, so only a caller whose file cannot be regenerated asks for it. The temp is removed
+    if anything fails.
     """
     tmp = f"{path}.{os.urandom(8).hex()}.tmp"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -47,6 +51,21 @@ def write_via_temp(
         with contextlib.suppress(OSError):
             os.unlink(tmp)
         raise
+    if sync_dir:
+        fsync_dir(os.path.dirname(path))
+
+
+def fsync_dir(directory: str) -> None:
+    """Make a rename or link in ``directory`` durable; best effort where it cannot be opened."""
+    try:
+        fd = os.open(directory or ".", os.O_RDONLY)
+    except OSError:  # Windows cannot open a directory
+        return
+    try:
+        with contextlib.suppress(OSError):
+            os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def _copy_exclusive(source: str, path: str) -> bool:

@@ -153,7 +153,7 @@ def vote_on_request(
             _log_unseated(applicant_id, group_id, err)
         else:
             result.mls_seated = _seat_applicant(
-                client._http, client._config_dir, acting, group_id, applicant_id
+                client._http, client._config_dir.path, acting, group_id, applicant_id
             )
     return result
 
@@ -202,7 +202,7 @@ async def vote_on_request_async(
             result.mls_seated = await with_sync_http(
                 client,
                 lambda http: _seat_applicant(
-                    http, client._config_dir, acting, group_id, applicant
+                    http, client._config_dir.path, acting, group_id, applicant
                 ),
             )
     return result

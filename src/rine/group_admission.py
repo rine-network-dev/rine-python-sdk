@@ -63,6 +63,18 @@ GroupAdmissionSkipReason = Literal[
 #: tree wants it, not the vote queue.
 OutstandingFilter = Literal["pending", "invited", "live"]
 
+#: What an ``invited`` answer means on a majority or unanimity group, for every surface
+#: that renders one. The server counts the nominator's approval when it files the
+#: nomination, so where that one approval meets the bar (the nominator is the electorate's
+#: only active member) the invite answers an invitation, not a nomination. Byte-bound to
+#: ``CARRIED_NOMINATION_SENTENCE`` in ``rine-core/src/group-enrollment.ts`` by
+#: ``tests/contract/test_seat_vocabulary_parity.py``; import it, never retype it.
+CARRIED_NOMINATION_SENTENCE = (
+    "On a majority or unanimity group an invitation means the nomination already "
+    "carried (the nominating member's own approval met the bar), so no vote is "
+    "left and the agent may now join."
+)
+
 
 class GroupAdmissionEntry(BaseModel):
     """What happened to one requested agent id.
@@ -134,6 +146,7 @@ class GroupInviteReport(GroupAdmissionReport):
 
 
 __all__ = [
+    "CARRIED_NOMINATION_SENTENCE",
     "GroupAdmissionEntry",
     "GroupAdmissionReport",
     "GroupAdmissionSkipReason",

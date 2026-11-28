@@ -24,11 +24,14 @@ from rine._seat_update import (
     SeatUpdate,
     SeatUpdateStatus,
 )
-from rine._seat_words import _DEFERRED, _FAILED, RECOVERY_EVICTED, seat_update_line
+from rine._seat_words import _DEFERRED, _FAILED, RECOVERY_EVICTED, catch_up_note, seat_update_line
+from rine.group_admission import CARRIED_NOMINATION_SENTENCE
+from rine.types import GroupCatchUp
 from tests.contract.ts_twin import (
     CORE_SRC,
     as_ts_template,
     constant,
+    function_body,
     literals,
     object_members,
     sentence_table,
@@ -102,3 +105,23 @@ def test_the_eviction_sentence_when_compared_with_the_typescript_twin_then_it_is
     ts = source("mls-seat-sentences.ts")
     assert literals(constant(ts, "MLS_EVICTED_BY_COMMIT")) == RECOVERY_EVICTED
     assert _FAILED[SeatFailReason.EVICTED] == RECOVERY_EVICTED
+
+
+def test_the_caught_up_sentence_when_compared_with_the_typescript_twin_then_it_is_equal() -> None:
+    """The line a read prints for applied commits differs only in how the numbers are spelled."""
+    processed, epoch = 7001, 7002
+    line = catch_up_note(GroupCatchUp(processed=processed, epoch=epoch, evicted=False))
+    assert line is not None
+    ts = function_body(source("mls-seat-sentences.ts"), "catchUpNote")
+    template = line.replace(str(processed), "${catchUp.processed}").replace(
+        str(epoch), "${catchUp.epoch}"
+    )
+    assert template in ts
+    evicted = catch_up_note(GroupCatchUp(processed=1, epoch=1, evicted=True))
+    assert evicted == RECOVERY_EVICTED
+
+
+def test_the_carried_sentence_when_compared_with_the_typescript_twin_then_it_is_equal() -> None:
+    """One sentence says what an ``invited`` answer means on a voting group, on every surface."""
+    ts = source("group-enrollment.ts")
+    assert literals(constant(ts, "CARRIED_NOMINATION_SENTENCE")) == CARRIED_NOMINATION_SENTENCE

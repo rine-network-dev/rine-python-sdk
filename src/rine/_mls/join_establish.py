@@ -133,7 +133,7 @@ def member_after_conflict(
         agent_id = client._resolve_agent_id(agent)
     except Exception:
         return None  # the 409 stands: a failed actor lookup must not replace it
-    return _member_after_conflict(client._http, client._config_dir, agent_id, group_id)
+    return _member_after_conflict(client._http, client._config_dir.path, agent_id, group_id)
 
 
 async def member_after_conflict_async(
@@ -149,7 +149,8 @@ async def member_after_conflict_async(
     except Exception:
         return None  # the 409 stands: a failed actor lookup must not replace it
     return await with_sync_http(
-        client, lambda http: _member_after_conflict(http, client._config_dir, agent_id, group_id)
+        client,
+        lambda http: _member_after_conflict(http, client._config_dir.path, agent_id, group_id),
     )
 
 

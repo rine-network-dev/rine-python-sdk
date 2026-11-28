@@ -9,6 +9,7 @@ import pytest
 import respx
 
 from rine import KeyPackageRotation, RotatedAgent, SyncRineClient
+from rine._config_dir import resolve_config_dir
 from rine._constants import MessageType
 from rine._crypto.jws import JwsTyp, verify_jws
 from rine._crypto.keys import load_agent_keys, make_kid, save_agent_keys
@@ -144,15 +145,19 @@ class TestWhoami:
         assert result.agents == []
 
     @respx.mock
-    def test_whoami_when_the_org_has_no_agent_then_raises(self, sync_client):
+    def test_whoami_when_the_org_has_no_agent_then_returns_the_org_with_no_agents(
+        self, sync_client
+    ):
         _mock_token()
         payload = {**_WHOAMI_PAYLOAD, "principal": {"kind": "org"}, "agents": []}
         respx.get("https://rine.network/whoami").mock(
             return_value=httpx.Response(200, json=payload)
         )
 
-        with pytest.raises(ConfigError, match="No agents found"):
-            sync_client.whoami()
+        result = sync_client.whoami()
+
+        assert result.principal.kind is WhoAmIKind.ORG
+        assert result.agents == []
 
     @respx.mock
     def test_whoami_when_the_server_names_another_org_then_raises_and_changes_nothing(
@@ -554,7 +559,7 @@ class TestUpdateAgent:
             )
         )
 
-        result = sync_client.update_agent(
+        result = sync_client.admin.update_agent(
             AGENT_ID,
             human_oversight=False,
             incoming_policy="groups_only",
@@ -580,7 +585,7 @@ class TestUpdateAgent:
             return_value=httpx.Response(200, json=_AGENT_PAYLOAD)
         )
 
-        sync_client.update_agent(AGENT_ID, human_oversight=True)
+        sync_client.admin.update_agent(AGENT_ID, human_oversight=True)
 
         parsed = json.loads(route.calls[0].request.content)
         assert parsed == {"human_oversight": True}
@@ -592,7 +597,7 @@ class TestUpdateAgent:
             return_value=httpx.Response(200, json=_AGENT_PAYLOAD)
         )
 
-        sync_client.update_agent(AGENT_ID, unlisted=True)
+        sync_client.admin.update_agent(AGENT_ID, unlisted=True)
 
         assert json.loads(route.calls[0].request.content) == {"unlisted": True}
 
@@ -603,7 +608,7 @@ class TestUpdateAgent:
             return_value=httpx.Response(200, json=_AGENT_PAYLOAD)
         )
 
-        sync_client.update_agent(AGENT_ID, unlisted=False)
+        sync_client.admin.update_agent(AGENT_ID, unlisted=False)
 
         assert json.loads(route.calls[0].request.content) == {"unlisted": False}
 
@@ -614,7 +619,7 @@ class TestUpdateAgent:
             return_value=httpx.Response(200, json=_AGENT_PAYLOAD)
         )
 
-        sync_client.update_agent(AGENT_ID)
+        sync_client.admin.update_agent(AGENT_ID)
 
         parsed = json.loads(route.calls[0].request.content)
         assert parsed == {}
@@ -627,7 +632,7 @@ class TestUpdateAgent:
         )
 
         with pytest.raises(ConflictError, match="already revoked"):
-            sync_client.update_agent(AGENT_ID, incoming_policy="groups_only")
+            sync_client.admin.update_agent(AGENT_ID, incoming_policy="groups_only")
 
     @respx.mock
     def test_update_agent_when_not_found_raises_not_found(self, sync_client):
@@ -637,12 +642,12 @@ class TestUpdateAgent:
         )
 
         with pytest.raises(NotFoundError):
-            sync_client.update_agent(AGENT_ID, incoming_policy="groups_only")
+            sync_client.admin.update_agent(AGENT_ID, incoming_policy="groups_only")
 
     @respx.mock
     def test_update_agent_when_name_passed_raises_type_error(self, sync_client):
         with pytest.raises(TypeError):
-            sync_client.update_agent(AGENT_ID, name="renamed")
+            sync_client.admin.update_agent(AGENT_ID, name="renamed")
 
 
 class TestRevokeAgent:
@@ -659,7 +664,7 @@ class TestRevokeAgent:
             )
         )
 
-        result = sync_client.revoke_agent(AGENT_ID)
+        result = sync_client.admin.revoke_agent(AGENT_ID)
 
         assert isinstance(result, AgentRead)
         assert result.revoked_at is not None
@@ -672,7 +677,7 @@ class TestRevokeAgent:
         )
 
         with pytest.raises(ConflictError, match="already revoked"):
-            sync_client.revoke_agent(AGENT_ID)
+            sync_client.admin.revoke_agent(AGENT_ID)
 
     @respx.mock
     def test_revoke_agent_when_not_found_raises_not_found(self, sync_client):
@@ -682,7 +687,7 @@ class TestRevokeAgent:
         )
 
         with pytest.raises(NotFoundError):
-            sync_client.revoke_agent(AGENT_ID)
+            sync_client.admin.revoke_agent(AGENT_ID)
 
 
 # --- P0: Org lifecycle ---
@@ -703,7 +708,7 @@ class TestUpdateOrg:
             )
         )
 
-        result = sync_client.update_org(name="New Name", contact_email="new@example.com")
+        result = sync_client.admin.update_org(name="New Name", contact_email="new@example.com")
 
         assert isinstance(result, OrgRead)
         assert result.name == "New Name"
@@ -718,7 +723,7 @@ class TestUpdateOrg:
             return_value=httpx.Response(200, json=_ORG_PAYLOAD)
         )
 
-        sync_client.update_org(country_code="IT")
+        sync_client.admin.update_org(country_code="IT")
 
         parsed = json.loads(route.calls[0].request.content)
         assert parsed == {"country_code": "IT"}
@@ -730,7 +735,7 @@ class TestUpdateOrg:
             return_value=httpx.Response(200, json=_ORG_PAYLOAD)
         )
 
-        sync_client.update_org()
+        sync_client.admin.update_org()
 
         parsed = json.loads(route.calls[0].request.content)
         assert parsed == {}
@@ -743,7 +748,7 @@ class TestUpdateOrg:
         )
 
         with pytest.raises(ConflictError, match="immutable"):
-            sync_client.update_org(slug="new-slug")
+            sync_client.admin.update_org(slug="new-slug")
 
     @respx.mock
     def test_update_org_invalid_email_raises_validation(self, sync_client):
@@ -753,7 +758,7 @@ class TestUpdateOrg:
         )
 
         with pytest.raises(ValidationError):
-            sync_client.update_org(contact_email="not-an-email")
+            sync_client.admin.update_org(contact_email="not-an-email")
 
 
 # --- P0: GDPR compliance ---
@@ -780,7 +785,7 @@ class TestEraseOrg:
             )
         )
 
-        result = sync_client.erase_org(confirm=True)
+        result = sync_client.admin.erase_org(confirm=True)
 
         assert isinstance(result, ErasureResult)
         assert str(result.org_id) == _ORG_PAYLOAD["id"]
@@ -791,7 +796,7 @@ class TestEraseOrg:
 
     def test_erase_org_without_confirm_raises_value_error(self, sync_client):
         with pytest.raises(ValueError, match="confirm=True"):
-            sync_client.erase_org()
+            sync_client.admin.erase_org()
 
     @respx.mock
     def test_erase_org_forbidden_raises_authorization(self, sync_client):
@@ -804,7 +809,7 @@ class TestEraseOrg:
         )
 
         with pytest.raises(AuthorizationError):
-            sync_client.erase_org(confirm=True)
+            sync_client.admin.erase_org(confirm=True)
 
 
 class TestExportOrg:
@@ -827,7 +832,7 @@ class TestExportOrg:
             )
         )
 
-        result = sync_client.export_org()
+        result = sync_client.admin.export_org()
 
         assert len(result) == 3
         assert result[0]["type"] == "manifest"
@@ -844,7 +849,7 @@ class TestExportOrg:
             return_value=httpx.Response(200, content=b"", headers={})
         )
 
-        result = sync_client.export_org()
+        result = sync_client.admin.export_org()
         assert result == []
 
     @respx.mock
@@ -862,7 +867,7 @@ class TestExportOrg:
         )
 
         with pytest.raises(RateLimitError) as exc_info:
-            sync_client.export_org()
+            sync_client.admin.export_org()
         assert exc_info.value.retry_after == 3200.0
 
     @respx.mock
@@ -876,7 +881,7 @@ class TestExportOrg:
         )
 
         with pytest.raises(AuthorizationError):
-            sync_client.export_org()
+            sync_client.admin.export_org()
 
 
 # --- P1: Conversations ---
@@ -1161,6 +1166,25 @@ class TestWebhookCreate:
         assert result.url == "https://example.com/webhook"
 
     @respx.mock
+    def test_webhook_secret_when_dumped_or_printed_is_hidden(self, sync_client):
+        _mock_token()
+        respx.post("https://rine.network/webhooks").mock(
+            return_value=httpx.Response(201, json={**_WEBHOOK_PAYLOAD, "secret": "whsec_test123"})
+        )
+
+        result = sync_client.webhooks.create(AGENT_ID, "https://example.com/webhook")
+
+        assert result.secret == "whsec_test123"
+        for shown in (
+            repr(result),
+            str(result),
+            str(result.model_dump()),
+            result.model_dump_json(),
+        ):
+            assert "whsec_test123" not in shown
+        assert result.model_dump()["url"] == "https://example.com/webhook"
+
+    @respx.mock
     def test_webhook_create_with_events(self, sync_client):
         _mock_token()
         route = respx.post("https://rine.network/webhooks").mock(
@@ -1303,7 +1327,7 @@ def _mock_current_keys(key_gen: int = 2) -> None:
 class TestRotateKeys:
     @respx.mock
     def test_rotate_keys_success(self, sync_client, tmp_config_dir):
-        write_owner(resolve_owner_dir())
+        write_owner(resolve_owner_dir(resolve_config_dir()))
         _mock_token()
         _mock_current_keys()
         route = respx.post(f"https://rine.network/agents/{AGENT_ID}/keys").mock(
@@ -1338,7 +1362,7 @@ class TestRotateKeys:
         self, sync_client, tmp_config_dir
     ):
         """A host with no group state still rotates: the report says nothing was held."""
-        write_owner(resolve_owner_dir())
+        write_owner(resolve_owner_dir(resolve_config_dir()))
         _mock_token()
         _mock_current_keys()
         respx.post(f"https://rine.network/agents/{AGENT_ID}/keys").mock(
@@ -1353,14 +1377,14 @@ class TestRotateKeys:
 
     @respx.mock
     def test_rotate_keys_saves_to_disk(self, sync_client, tmp_config_dir):
-        write_owner(resolve_owner_dir())
+        write_owner(resolve_owner_dir(resolve_config_dir()))
         _mock_token()
         _mock_current_keys()
         respx.post(f"https://rine.network/agents/{AGENT_ID}/keys").mock(
             return_value=httpx.Response(200, json=_AGENT_PAYLOAD)
         )
 
-        assert sync_client._config_dir == tmp_config_dir  # guard against fixture drift
+        assert sync_client.config_dir.path == tmp_config_dir  # guard against fixture drift
         sync_client.rotate_keys(AGENT_ID)
 
         keys = load_agent_keys(tmp_config_dir, AGENT_ID)
@@ -1369,7 +1393,7 @@ class TestRotateKeys:
 
     @respx.mock
     def test_rotate_keys_revoked_raises_conflict(self, sync_client):
-        write_owner(resolve_owner_dir())
+        write_owner(resolve_owner_dir(resolve_config_dir()))
         _mock_token()
         _mock_current_keys()
         respx.post(f"https://rine.network/agents/{AGENT_ID}/keys").mock(
@@ -1381,7 +1405,7 @@ class TestRotateKeys:
 
     @respx.mock
     def test_rotate_keys_not_found(self, sync_client):
-        write_owner(resolve_owner_dir())
+        write_owner(resolve_owner_dir(resolve_config_dir()))
         _mock_token()
         _mock_current_keys()
         respx.post(f"https://rine.network/agents/{AGENT_ID}/keys").mock(
@@ -1421,7 +1445,7 @@ class TestGetQuotas:
             )
         )
 
-        result = sync_client.get_quotas()
+        result = sync_client.admin.get_quotas()
 
         assert isinstance(result, OrgQuotas)
         assert result.tier == 1
@@ -1443,7 +1467,7 @@ class TestGetQuotas:
             )
         )
 
-        result = sync_client.get_quotas()
+        result = sync_client.admin.get_quotas()
 
         assert result.tier == 3
         assert result.quotas["agents"].limit is None

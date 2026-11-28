@@ -17,6 +17,7 @@ import respx
 
 from rine import SyncRineClient
 from rine._agent_provision import create_agent
+from rine._config_dir import resolve_config_dir
 from rine._crypto.certs import ChainError
 from rine._crypto.derive_nodes import derive_branch
 from rine._crypto.jws import JwsTyp, verify_jws
@@ -77,12 +78,12 @@ def _assert_public_keys_match(body: dict, agent_id: str, gen: int) -> None:
 @respx.mock
 def test_create_agent_when_org_root_held_then_posts_derived_keys_and_cert(sync_client):
     """The client mints the id and derives generation-0 keys before the server sees it."""
-    write_owner(resolve_owner_dir())
+    write_owner(resolve_owner_dir(resolve_config_dir()))
     _mock_token()
     created = _mock_create()
     _mock_mls_upload()
 
-    sync_client.create_agent("fresh", human_oversight=False, unlisted=True)
+    sync_client.admin.create_agent("fresh", human_oversight=False, unlisted=True)
 
     body = _created_body(created)
     agent_id = body["id"]
@@ -106,12 +107,12 @@ def test_create_agent_when_org_root_held_then_posts_derived_keys_and_cert(sync_c
     "exposure", ["private", {"directory": False, "card": True, "a2a": False, "did": True}]
 )
 def test_create_agent_when_exposure_is_given_then_it_is_sent_as_given(sync_client, exposure):
-    write_owner(resolve_owner_dir())
+    write_owner(resolve_owner_dir(resolve_config_dir()))
     _mock_token()
     created = _mock_create()
     _mock_mls_upload()
 
-    sync_client.create_agent("fresh", exposure=exposure)
+    sync_client.admin.create_agent("fresh", exposure=exposure)
 
     assert _created_body(created)["exposure"] == exposure
 
@@ -119,12 +120,12 @@ def test_create_agent_when_exposure_is_given_then_it_is_sent_as_given(sync_clien
 @respx.mock
 def test_create_agent_when_exposure_is_not_given_then_the_body_has_no_exposure_field(sync_client):
     """A server without per-agent exposure forbids the field, so an older call must not carry it."""
-    write_owner(resolve_owner_dir())
+    write_owner(resolve_owner_dir(resolve_config_dir()))
     _mock_token()
     created = _mock_create()
     _mock_mls_upload()
 
-    sync_client.create_agent("fresh")
+    sync_client.admin.create_agent("fresh")
 
     body = _created_body(created)
     assert "exposure" not in body
@@ -134,7 +135,7 @@ def test_create_agent_when_exposure_is_not_given_then_the_body_has_no_exposure_f
 @respx.mock
 def test_create_agent_when_the_server_answers_another_id_then_refuses_and_writes_nothing(tmp_path):
     """The certificate is bound to the minted id: an agent under another id gets no keys."""
-    write_owner(resolve_owner_dir())
+    write_owner(resolve_owner_dir(resolve_config_dir()))
     _mock_token()
     other_id = str(uuid.uuid4())
 
@@ -147,7 +148,7 @@ def test_create_agent_when_the_server_answers_another_id_then_refuses_and_writes
     client = SyncRineClient(config_dir=config_dir, api_url=API)
     try:
         with pytest.raises(AgentIdMismatchError) as caught:
-            client.create_agent("fresh")
+            client.admin.create_agent("fresh")
     finally:
         client.close()
 
@@ -160,14 +161,14 @@ def test_create_agent_when_the_server_answers_another_id_then_refuses_and_writes
 @respx.mock
 def test_create_agent_when_accepted_then_saves_leaf_keys_and_names_profile(tmp_path):
     """The leaf keys land on disk and the new agent is named in the default profile."""
-    write_owner(resolve_owner_dir())
+    write_owner(resolve_owner_dir(resolve_config_dir()))
     _mock_token()
     created = _mock_create()
     _mock_mls_upload()
     config_dir = str(tmp_path)
     client = SyncRineClient(config_dir=config_dir, api_url=API)
     try:
-        client.create_agent("fresh")
+        client.admin.create_agent("fresh")
     finally:
         client.close()
 
@@ -186,16 +187,16 @@ def test_create_agent_when_accepted_then_saves_leaf_keys_and_names_profile(tmp_p
 @respx.mock
 def test_create_agent_when_default_profile_exists_then_keeps_the_first_agent(tmp_path):
     """``add_profile_if_absent`` semantics: a taken name is never overwritten."""
-    write_owner(resolve_owner_dir())
+    write_owner(resolve_owner_dir(resolve_config_dir()))
     _mock_token()
     created = _mock_create()
     _mock_mls_upload()
     config_dir = str(tmp_path)
     client = SyncRineClient(config_dir=config_dir, api_url=API)
     try:
-        client.create_agent("first")
+        client.admin.create_agent("first")
         first_id = _created_body(created)["id"]
-        client.create_agent("second")
+        client.admin.create_agent("second")
     finally:
         client.close()
 
@@ -211,7 +212,7 @@ def test_create_agent_when_no_key_material_then_raises_and_posts_nothing(sync_cl
     created = _mock_create()
 
     with pytest.raises(ConfigError, match="No key material"):
-        sync_client.create_agent("fresh")
+        sync_client.admin.create_agent("fresh")
 
     assert created.call_count == 0
 
@@ -221,7 +222,7 @@ def test_create_agent_when_branch_is_research_then_signs_with_that_branch(
     sync_client, tmp_config_dir
 ):
     """A non-default branch derives its own keys and signs with its own branch key."""
-    write_owner(resolve_owner_dir())
+    write_owner(resolve_owner_dir(resolve_config_dir()))
     _mock_token()
     created = _mock_create()
     _mock_mls_upload()
@@ -229,7 +230,7 @@ def test_create_agent_when_branch_is_research_then_signs_with_that_branch(
     create_agent(
         sync_client._http,
         tmp_config_dir,
-        resolve_owner_dir(),
+        resolve_owner_dir(resolve_config_dir()),
         "researcher",
         branch="research",
     )
@@ -244,7 +245,7 @@ def test_create_agent_when_branch_is_research_then_signs_with_that_branch(
 @respx.mock
 def test_create_agent_when_server_conflicts_then_raises_and_writes_nothing(tmp_path):
     """A rejected create leaves no leaf keys and no profile behind."""
-    write_owner(resolve_owner_dir())
+    write_owner(resolve_owner_dir(resolve_config_dir()))
     _mock_token()
     respx.post(f"{API}/agents").mock(
         return_value=httpx.Response(409, json={"detail": "Agent name taken"})
@@ -254,7 +255,7 @@ def test_create_agent_when_server_conflicts_then_raises_and_writes_nothing(tmp_p
     client = SyncRineClient(config_dir=config_dir, api_url=API)
     try:
         with pytest.raises(ConflictError):
-            client.create_agent("dup")
+            client.admin.create_agent("dup")
     finally:
         client.close()
 
@@ -267,7 +268,7 @@ def test_rotate_keys_when_at_generation_zero_then_posts_generation_one(
     sync_client, tmp_config_dir, agent_id
 ):
     """Rotate reads the current generation and posts the next one, keys and cert alike."""
-    write_owner(resolve_owner_dir())
+    write_owner(resolve_owner_dir(resolve_config_dir()))
     _mock_token()
     respx.get(f"{API}/agents/{agent_id}/keys").mock(
         return_value=httpx.Response(200, json=WORLD.keys_response(agent_id, 0))
@@ -290,7 +291,7 @@ def test_rotate_keys_when_at_generation_zero_then_posts_generation_one(
 
 def _mock_rotation_world(agent_id: str, served: dict) -> respx.Route:
     """Serve ``served`` as the agent's key read; return the route a rotation would post to."""
-    write_owner(resolve_owner_dir())
+    write_owner(resolve_owner_dir(resolve_config_dir()))
     _mock_token()
     respx.get(f"{API}/agents/{agent_id}/keys").mock(return_value=httpx.Response(200, json=served))
     return respx.post(f"{API}/agents/{agent_id}/keys").mock(
@@ -378,12 +379,12 @@ async def test_async_create_agent_when_org_root_held_then_posts_derived_keys_and
     async_client,
 ):
     """The async client derives and posts exactly what the sync one does."""
-    write_owner(resolve_owner_dir())
+    write_owner(resolve_owner_dir(resolve_config_dir()))
     _mock_token()
     created = _mock_create()
     _mock_mls_upload()
 
-    await async_client.create_agent("fresh", human_oversight=False, unlisted=True)
+    await async_client.admin.create_agent("fresh", human_oversight=False, unlisted=True)
 
     body = _created_body(created)
     agent_id = body["id"]

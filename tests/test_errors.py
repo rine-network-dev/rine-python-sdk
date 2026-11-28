@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from rine.errors import (
@@ -13,7 +15,9 @@ from rine.errors import (
     ConflictError,
     CryptoError,
     NotFoundError,
+    PrincipalRevokedError,
     RateLimitError,
+    RevokedScope,
     RineApiError,
     RineError,
     ValidationError,
@@ -78,3 +82,22 @@ class TestFormatError:
     def test_crypto_error(self):
         err = CryptoError("Decryption failed")
         assert format_error(err) == "Decryption failed"
+
+    @pytest.mark.parametrize(
+        ("scope", "text"),
+        [
+            (RevokedScope.BRANCH, "Agent's branch is revoked"),
+            (RevokedScope.AGENT, "Agent is revoked"),
+        ],
+    )
+    def test_format_error_when_token_mint_names_revoked_then_text_names_the_scope(
+        self, scope, text
+    ):
+        raw = json.dumps({"error": "invalid_client", "reason": f"{scope.value}_revoked"})
+        err = PrincipalRevokedError(scope, "The principal is revoked", raw)
+        assert format_error(err) == text
+
+    def test_format_error_when_bearer_route_names_revoked_then_server_detail_is_kept(self):
+        raw = json.dumps({"error": "branch_revoked", "detail": "Branch is revoked"})
+        err = PrincipalRevokedError(RevokedScope.BRANCH, "Branch is revoked", raw)
+        assert format_error(err) == "Branch is revoked"

@@ -397,6 +397,7 @@ class TestSigningKeyFingerprint:
             encryption_public_key=b"",
             pq_encryption_public_key=b"",
             mls_public_key=b"",
+            org_signing_public_key=b"",
         )
         assert signing_key_fingerprint(keys) == (
             "630dcd2966c4336691125448bbb25b4ff412a49c732db2c8abc1b8581bd710dd"

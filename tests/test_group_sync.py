@@ -329,7 +329,7 @@ class TestSyncGroupMls:
         # self-update's, which found the leaf already current.
         assert result == replace(REPLAYED, seat=SeatUpdate(GROUP_ID, SeatUpdateStatus.CURRENT))
         assert result.regime == "mls"
-        assert calls == [(sync_client._config_dir, agent_id, GROUP_ID)]
+        assert calls == [(sync_client.config_dir.path, agent_id, GROUP_ID)]
 
     @respx.mock
     def test_sync_when_the_leaf_moves_then_the_seat_outcome_rides_on_the_result(
@@ -671,7 +671,7 @@ class TestAsyncGroupSync:
         result = await async_client.groups.sync(GROUP_ID)
 
         assert result == replace(REPLAYED, seat=SeatUpdate(GROUP_ID, SeatUpdateStatus.CURRENT))
-        assert calls == [(async_client._config_dir, agent_id, GROUP_ID)]
+        assert calls == [(async_client.config_dir.path, agent_id, GROUP_ID)]
         await async_client.close()
 
     @respx.mock

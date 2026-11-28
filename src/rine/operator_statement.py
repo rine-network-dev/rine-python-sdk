@@ -87,7 +87,8 @@ def parse_operator_statement(plaintext: str) -> OperatorStatement | None:
     """
     try:
         payload: Any = json.loads(plaintext, parse_constant=_reject_constant)
-    except ValueError:
+    except (ValueError, RecursionError):
+        # A body nested past the parser's depth limit carries no statement; it must not raise.
         return None
     statement = payload.get(OPERATOR_STATEMENT_KEY) if isinstance(payload, dict) else None
     if not isinstance(statement, dict):

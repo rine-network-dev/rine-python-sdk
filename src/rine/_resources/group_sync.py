@@ -186,7 +186,7 @@ def sync_group_state(
     if regime == "mls":
         return _recover_mls_with_top_up(
             client._http,
-            client._config_dir,
+            client._config_dir.path,
             acting,
             group_id,
         )
@@ -238,7 +238,7 @@ async def sync_group_state_async(
             client,
             lambda http: _recover_mls_with_top_up(
                 http,
-                client._config_dir,
+                client._config_dir.path,
                 acting,
                 group_id,
             ),

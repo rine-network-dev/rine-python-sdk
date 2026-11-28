@@ -21,9 +21,13 @@ from rine._actor import (
     normalize_actor,
     single_actor_value,
 )
+from rine._agent_handles import label_own_agents_async, label_own_agents_sync
 from rine._agent_rotate_seats import KeyPackageRotation, RotatedAgent
 from rine._client import RineClient
-from rine._config import PROFILES_FILE, resolve_api_url, resolve_config_dir
+from rine._config import resolve_api_url
+from rine._config_dir import resolve_config_dir
+from rine._config_location import PROFILES_FILE, ConfigDir, ConfigDirSource
+from rine._consent_env import ConsentEnvError, oversight_from_env
 from rine._constants import (
     NOT_GIVEN,
     ConversationStatus,
@@ -36,6 +40,7 @@ from rine._constants import (
     WebhookJobStatus,
 )
 from rine._crypto._sender_verify import is_authenticity_failure
+from rine._crypto.phrase import PhraseError
 from rine._group_join import JOIN_REFERENCE_RULE
 from rine._group_recovery import SenderKeyRecoveryResult
 from rine._group_ref import (
@@ -44,16 +49,30 @@ from rine._group_ref import (
     is_bare_reference,
     is_sigil_group_reference,
 )
+from rine._mls.admission import (
+    MlsAdmissionOutcome,
+    MlsAdmissionResult,
+    MlsAdmissionSkipReason,
+    MlsReclamationDecline,
+    MlsReclamationDeclineReason,
+)
 from rine._mls.key_not_current import (
     KEY_NOT_CURRENT_MESSAGE,
     MLS_ERR_KEY_NOT_CURRENT,
     MlsKeyNotCurrentError,
 )
+from rine._mls.resync import MlsRecoveryResult
 from rine._mls.rotated_leaf import MLS_ERR_ROTATED_LEAF, MlsRotatedLeafError
-from rine._onboard import async_register, register
+from rine._onboard import async_register, register, validate_slug
 from rine._onboard import async_register as async_onboard
 from rine._onboard import register as onboard
+from rine._operation_catalog import Risk, operation_by_mcp
 from rine._owner import PHRASE_INSTRUCTION
+from rine._project_dir_refusal import (
+    ProjectDirRefusalCode,
+    ProjectDirRefusedError,
+    RefusedProjectDir,
+)
 from rine._read_ack import is_settled
 from rine._recipient import (
     REF_CLASS_AGENT,
@@ -97,11 +116,18 @@ from rine.control_frames import (
     without_hidden_frames,
 )
 from rine.errors import (
+    AGENT_ID_MISMATCH_CODE,
+    DOWNGRADE_REFUSED_CODE,
+    ESCROW_GAP_CODE,
     GROUP_EVICTED_CODE,
+    GROUP_IDENTITY_MISMATCH_CODE,
+    MLS_INIT_IN_FLIGHT_CODE,
     MLS_RESYNC_UNAVAILABLE_CODE,
+    ORG_MISMATCH_CODE,
     SENDER_KEY_UNAVAILABLE_CODE,
     SENDER_KEY_UNDELIVERED_CODE,
     WELCOME_REFUSED_CODE,
+    AdminTierUnavailableError,
     AgentIdMismatchError,
     APIConnectionError,
     APITimeoutError,
@@ -113,8 +139,13 @@ from rine.errors import (
     EscrowGapError,
     GroupEvictedError,
     GroupIdentityMismatchError,
+    HookCreateInProgressError,
+    HookSecretPurgeError,
+    HookSecretStoreError,
     InternalServerError,
+    MlsDowngradeError,
     MlsError,
+    MlsInitInFlightError,
     MlsResyncUnavailableError,
     MlsWelcomeRefusedError,
     NoMlsGroupStateError,
@@ -138,6 +169,15 @@ from rine.errors import (
     ValidationError,
     WelcomeRefusalReason,
     format_error,
+    rine_error_code,
+)
+from rine.format import (
+    UnfoundedGroupRepair,
+    group_accepts_mls_send_only,
+    group_is_mls,
+    group_mls_init_in_flight,
+    group_mls_never_founded,
+    unfounded_group_note,
 )
 from rine.group_admission import (
     GroupAdmissionEntry,
@@ -214,11 +254,15 @@ from rine.types import (
     EncryptResult,
     ErasureResult,
     Event,
+    FunnelTier,
     GroupCatchUp,
     GroupCreateResult,
     GroupMember,
     GroupRead,
     GroupSummary,
+    HookCreated,
+    HookCreateResult,
+    HookRead,
     InviteResult,
     JoinedResult,
     JoinRequestRead,
@@ -284,7 +328,9 @@ __all__ = [
     "async_register",
     "onboard",
     "register",
+    "validate_slug",
     # Recovery from the 24-word phrase.
+    "PhraseError",
     "AgentRecovery",
     "AgentRecoveryStatus",
     "GroupReseat",
@@ -295,6 +341,16 @@ __all__ = [
     # Resolution & config helpers
     "is_uuid",
     "normalize_handle",
+    # What an adapter's confirm gate needs: how risky an MCP-named operation is, whether
+    # ``RINE_ENFORCE_OVERSIGHT`` asks for a confirm, and the error a mistyped value raises.
+    # Public so the framework wrappers do not import the private modules behind them.
+    "ConsentEnvError",
+    "Risk",
+    "operation_by_mcp",
+    "oversight_from_env",
+    # Stamps each group row with the org's own agents that hold a seat in it.
+    "label_own_agents_async",
+    "label_own_agents_sync",
     # The acting-agent contract. Public because the framework wrappers are
     # separate packages that must not re-declare the wire header, re-invent
     # the trim rule, or hand-roll the "named twice" refusal — three things
@@ -429,6 +485,11 @@ __all__ = [
     "not_a_conversation_uuid",
     "resolve_api_url",
     "resolve_config_dir",
+    "ConfigDir",
+    "ConfigDirSource",
+    "ProjectDirRefusalCode",
+    "ProjectDirRefusedError",
+    "RefusedProjectDir",
     # Types - Output models
     "AgentCard",
     "AgentCardRead",
@@ -467,16 +528,17 @@ __all__ = [
     "GroupRemovalEncryption",
     "GroupRemovalResult",
     "GroupSummary",
+    # The funnel control plane, `client.funnel`: a hook, and the result of creating one.
+    "FunnelTier",
+    "HookCreated",
+    "HookCreateResult",
+    "HookRead",
     # One arm of what ``groups.sync()`` returns. A public method whose return
     # type a caller cannot name is a type they must retype by hand to annotate
     # or narrow, and the TypeScript twin is exported from its SDK root.
     #
-    # ⚠️ Only this arm. ``MlsRecoveryResult`` lives in ``rine._mls.resync``, and
-    # importing that module reaches the ``rine-mls`` wheel, which is not
-    # installable on every platform this package supports — so naming it here
-    # would make ``import rine`` itself fail where the SDK is meant to keep
-    # working without MLS. The union is annotated lazily, which is all an
-    # annotation ever needs.
+    # The other arm, ``MlsRecoveryResult``, is public too.
+    "MlsRecoveryResult",
     "SenderKeyRecoveryResult",
     "InviteResult",
     "JoinRequestRead",
@@ -573,9 +635,25 @@ __all__ = [
     "PrincipalHeldError",
     "hold_of",
     "AuthorizationError",
+    "AdminTierUnavailableError",
     "ConfigError",
+    "HookCreateInProgressError",
+    "HookSecretPurgeError",
+    "HookSecretStoreError",
     "ConflictError",
     "CryptoError",
+    # The codes a refusal carries on ``.code``; branch on these, never on the sentence.
+    "AGENT_ID_MISMATCH_CODE",
+    "ESCROW_GAP_CODE",
+    "GROUP_IDENTITY_MISMATCH_CODE",
+    "MLS_INIT_IN_FLIGHT_CODE",
+    "ORG_MISMATCH_CODE",
+    "MlsInitInFlightError",
+    # A group the server calls sender-key while this agent holds MLS state for it:
+    # refused before anything is read or sent. Branch on the code, never on text.
+    "DOWNGRADE_REFUSED_CODE",
+    "MlsDowngradeError",
+    "rine_error_code",
     "EscrowGapError",
     "GroupIdentityMismatchError",
     # An eviction, said as a membership fact rather than as the MLS core's
@@ -647,6 +725,20 @@ __all__ = [
     "UnsupportedTargetError",
     "ValidationError",
     "format_error",
+    # What a batched MLS admission did per requested agent, and the group
+    # predicates and note a surface prints from a ``GroupRead``; the TypeScript
+    # twins are exported from its SDK root.
+    "MlsAdmissionOutcome",
+    "MlsAdmissionResult",
+    "MlsAdmissionSkipReason",
+    "MlsReclamationDecline",
+    "MlsReclamationDeclineReason",
+    "UnfoundedGroupRepair",
+    "group_accepts_mls_send_only",
+    "group_is_mls",
+    "group_mls_init_in_flight",
+    "group_mls_never_founded",
+    "unfounded_group_note",
     # Sentinel
     "NOT_GIVEN",
     "NotGiven",

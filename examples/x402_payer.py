@@ -51,6 +51,9 @@ async def pay_quote(client: RineClient, config_dir: str, agent_id: str, quote_me
     # read() fetches and decrypts in one call; .plaintext is the raw JSON body.
     quote = await client.read(quote_message_id, agent=agent_id)
     payment_required = parse_x402_payload(quote.plaintext)
+    # The policy as the org key judges it: a policy that cannot be trusted asks a
+    # person before every payment, and prepare_payment refuses it.
+    policy_read = await client.read_spend_policy(agent_id)
 
     try:
         # Refuses a quote whose sender is not verified (inauthentic-sender, or the
@@ -65,6 +68,7 @@ async def pay_quote(client: RineClient, config_dir: str, agent_id: str, quote_me
             payment_required,
             quote=quote,
             message_id=quote_message_id,
+            policy_read=policy_read,
         )
     except X402Error as exc:
         if exc.code == X402ErrorCode.ALREADY_PAID:

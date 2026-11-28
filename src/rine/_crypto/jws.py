@@ -41,6 +41,7 @@ class JwsTyp(StrEnum):
     AGENT_CERT = "rine-agent-cert+jws"
     ASSERTION = "rine-assertion+jwt"
     REGISTER_POP = "rine-register-pop+jws"
+    SPEND_POLICY = "rine-spend-policy+jws"
 
 
 #: A restricted-JCS object: string keys mapped to strings or integers.
@@ -210,5 +211,4 @@ def verify_jws(compact: str, public_key: bytes, typ: JwsTyp) -> dict[str, str | 
     payload_text = _decode_text(parts[1])
     if not is_canonical_text(payload_text):
         raise JwsError("jws: payload is not canonical")
-    parsed = _strict_parse(payload_text)
-    return parsed  # type: ignore[no-any-return]
+    return _strict_parse(payload_text)  # type: ignore[no-any-return]

@@ -27,8 +27,8 @@ from rine._group_ref import group_local_part, group_row_by_local_name, sigiled_g
 from rine._resolve import is_uuid
 from rine._resources.group_ops import unwrap_items
 from rine._sender_key_ops import get_or_create_sender_key_sync
-from rine.errors import NotAGroupMemberError
-from rine.format import group_accepts_mls_send_only
+from rine.errors import MlsInitInFlightError, NotAGroupMemberError
+from rine.format import group_accepts_mls_send_only, group_mls_init_in_flight
 from rine.group_postable import assert_group_postable
 from rine.group_words import (
     ACTING_AGENT_SPELLING,
@@ -108,6 +108,8 @@ def encrypt_for_group_sync(
     Raises:
         MlsDowngradeError: When the server presents the group as sender-key
             while this agent holds local MLS state for it.
+        MlsInitInFlightError: When the group's MLS init has not landed yet, so a
+            send is impossible until it does.
     """
     raw = resolve_group_for_send(client, group_handle)
     group = GroupRead.model_validate(raw)
@@ -132,6 +134,11 @@ def encrypt_for_group_sync(
     assert_group_postable(group)
 
     if server_says_mls:
+        # The server accepts only MLS here and no MLS state has latched yet: the
+        # founding commit is in flight, so there is nothing to encrypt with. The row's
+        # handle, not the caller's spelling, as the wire body below addresses.
+        if group_mls_init_in_flight(group):
+            raise MlsInitInFlightError(group.handle)
         from rine._mls.messages import encrypt_mls_group_message
 
         return encrypt_mls_group_message(client, config_dir, agent_id, group, payload), group

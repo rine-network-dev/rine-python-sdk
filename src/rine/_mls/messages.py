@@ -30,7 +30,12 @@ from rine._mls.binding import EscrowGapReason
 from rine._mls.catchup import catch_up_mls_group
 from rine._mls.escrow_drain import drain_escrow, escrow_fp_for
 from rine._mls.escrow_leaves import reclaim_once_for_gap
-from rine._mls.failures import group_failures, is_recoverable_mls_failure, mls_boundary
+from rine._mls.failures import (
+    carrying_recovery_sync,
+    group_failures,
+    is_recoverable_mls_failure,
+    mls_boundary,
+)
 from rine._mls.group_access import open_mls_group
 from rine._mls.heartbeat import MlsActor
 from rine._mls.join import install_mls_state
@@ -90,10 +95,9 @@ def decrypt_mls_group_message(
 ) -> DecryptResult:
     """Decrypt an ``mls-v1`` message, recovering once if this agent is behind.
 
-    A message this agent sent comes back from the core's self-read cache, which
-    is what makes a sender able to read its own thread at all under forward
-    secrecy. That cache lives in the Rust core and is shared with the TypeScript
-    stack; there is no second Python-side mechanism.
+    A message this agent sent comes back from the Rust core's self-read cache
+    (shared with the TypeScript stack), which is what lets a sender read its own
+    thread under forward secrecy.
 
     Args:
         client: Sync HTTP client.
@@ -106,17 +110,15 @@ def decrypt_mls_group_message(
             ``from_agent_id``). MLS authenticates the sending leaf; this is what
             ties the inner envelope's signature to a rine agent.
         created_at: The message's server ``created_at``. A signature under a
-            sender key generation since rotated away verifies only for a row
-            stamped before the rotation; without it such a message is
-            refused.
+            since-rotated sender key generation verifies only for a row stamped
+            before the rotation; without it such a message is refused.
 
     Raises:
         CryptoError: When the message names no group.
         NoMlsGroupStateError: When recovery could not establish state.
         MlsError: For every other refusal from the core, carrying its stable
-            ``code`` — including ``RINE_MLS_SELF_MESSAGE_NOT_CACHED``, this
-            agent's own message whose plaintext has aged out, which no sync can
-            bring back and which is therefore not retried.
+            ``code`` — including ``RINE_MLS_SELF_MESSAGE_NOT_CACHED`` (this
+            agent's own message, aged out of the cache), which is not retried.
         SignatureVerificationError: When the inner envelope's signature is
             forged, or names a signer other than the message's sender.
     """
@@ -142,29 +144,27 @@ def decrypt_mls_group_message(
                 raise
             logger.debug("MLS read recovery for group %s", group_id, exc_info=True)
         else:
-            # A read that worked is the ordinary case, and it is the one that
-            # used to leave a member drifting: nothing here ever advanced the
-            # epoch unless a decrypt had already failed. The catch-up is
-            # rate-limited and never raises, so the answer above is returned
-            # either way — carrying what the catch-up did, when it did anything.
+            # The ordinary read used to leave a member drifting: nothing advanced
+            # the epoch unless a decrypt had failed. The catch-up is rate-limited
+            # and never raises, so the answer is returned carrying what it did.
             result.catch_up = catch_up_mls_group(client, config_dir, agent_id, group_id)
             return result
 
-        # One-shot recovery: install any pending Welcome (which establishes state
-        # for a group just joined), self-join if that left none, then apply the
-        # commits posted since our epoch. It is what makes a re-invited agent's
-        # first read work: the eviction is only final once this has run.
+        # One-shot recovery: install pending Welcomes, self-join if that left no
+        # state, apply the commits since our epoch (what makes a re-invited
+        # agent's first read work). A retry that still fails keeps the sync.
         group = read_group(client, agent_id, group_id)
         recovered = _recover(client, config_dir, agent_id, group)
-        result = _decrypt(
-            client,
-            config_dir,
-            agent_id,
-            group_id,
-            payload,
-            from_agent_id,
-            created_at,
-        )
+        with carrying_recovery_sync(recovered):
+            result = _decrypt(
+                client,
+                config_dir,
+                agent_id,
+                group_id,
+                payload,
+                from_agent_id,
+                created_at,
+            )
         result.catch_up = recovered
         return result
 

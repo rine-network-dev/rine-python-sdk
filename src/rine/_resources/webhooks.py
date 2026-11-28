@@ -15,7 +15,20 @@ if TYPE_CHECKING:
     # (`from __future__ import annotations`), so this never has to exist at run time.
     import builtins
 
+from rine._constants import NOT_GIVEN, NotGiven
 from rine.types import WebhookCreated, WebhookJobRead, WebhookJobSummary, WebhookRead
+
+
+def _update_body(active: bool | NotGiven, events: list[str] | None | NotGiven) -> dict[str, Any]:
+    """The PATCH body naming only the fields the caller passed."""
+    body: dict[str, Any] = {}
+    if active is not NOT_GIVEN:
+        body["active"] = active
+    if events is not NOT_GIVEN:
+        body["events"] = events
+    if not body:
+        raise ValueError("Nothing to update: send active, events or both")
+    return body
 
 
 class SyncWebhooks:
@@ -79,18 +92,25 @@ class SyncWebhooks:
         self,
         webhook_id: str,
         *,
-        active: bool,
+        active: bool | NotGiven = NOT_GIVEN,
+        events: builtins.list[str] | None | NotGiven = NOT_GIVEN,
     ) -> WebhookRead:
-        """Update a webhook.
+        """Update a webhook. Only the fields you pass change.
 
         Args:
             webhook_id: Webhook UUID.
             active: Whether the webhook is active.
+            events: Event types to subscribe to. ``None`` or ``[]`` removes the filter.
 
         Returns:
             Updated WebhookRead.
+
+        Raises:
+            ValueError: Neither ``active`` nor ``events`` is given.
         """
-        data = self._client._http.patch(f"/webhooks/{webhook_id}", json_body={"active": active})
+        data = self._client._http.patch(
+            f"/webhooks/{webhook_id}", json_body=_update_body(active, events)
+        )
         return WebhookRead.model_validate(data)
 
     def delete(self, webhook_id: str) -> None:
@@ -201,19 +221,24 @@ class AsyncWebhooks:
         self,
         webhook_id: str,
         *,
-        active: bool,
+        active: bool | NotGiven = NOT_GIVEN,
+        events: builtins.list[str] | None | NotGiven = NOT_GIVEN,
     ) -> WebhookRead:
-        """Update a webhook.
+        """Update a webhook. Only the fields you pass change.
 
         Args:
             webhook_id: Webhook UUID.
             active: Whether the webhook is active.
+            events: Event types to subscribe to. ``None`` or ``[]`` removes the filter.
 
         Returns:
             Updated WebhookRead.
+
+        Raises:
+            ValueError: Neither ``active`` nor ``events`` is given.
         """
         data = await self._client._http.patch(
-            f"/webhooks/{webhook_id}", json_body={"active": active}
+            f"/webhooks/{webhook_id}", json_body=_update_body(active, events)
         )
         return WebhookRead.model_validate(data)
 

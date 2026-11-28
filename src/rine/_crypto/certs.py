@@ -7,10 +7,8 @@ A published agent key is trusted only through this chain::
     branch Ed25519 key  --signs-->  agent cert  (commits to every agent key)
 
 :func:`verify_agent_chain` runs the whole chain over one ``/agents/{id}/keys``
-response and returns :class:`VerifiedAgentKeys`, the only form of a peer's keys
-the rest of the SDK accepts. The escrow key a member seals MLS read escrow to is
-checked by :mod:`rine._crypto.escrow_key`. Any failure raises; there is no
-fallback to unchecked keys.
+response and returns :class:`VerifiedAgentKeys`, the only form of a peer's keys the SDK accepts.
+Any failure raises, with no fallback; :mod:`rine._crypto.escrow_key` checks the MLS escrow key.
 """
 
 from __future__ import annotations
@@ -58,6 +56,7 @@ class VerifiedAgentKeys:
     encryption_public_key: bytes
     pq_encryption_public_key: bytes
     mls_public_key: bytes
+    org_signing_public_key: bytes
     superseded_at: datetime | None = None
     """When the generation stopped being valid; ``None`` for the current one."""
     revoked_at: datetime | None = None
@@ -92,6 +91,7 @@ class Branch:
     name: str
     claims: dict[str, str | int]
     signing_public_key: bytes
+    org_signing_public_key: bytes
 
 
 def key_digest(public_key: bytes) -> str:
@@ -146,7 +146,7 @@ def verified_branch(response: dict[str, Any], error: type[ChainError]) -> Branch
     if claims["org"] != org_id or claims["branch"] != response.get("branch"):
         raise error("branch certificate names another org or branch")
     sig_pk = b64_field(claims["sig"], "branch certificate sig", _ED25519_SIZE, error)
-    return Branch(org_id, str(claims["branch"]), claims, sig_pk)
+    return Branch(org_id, str(claims["branch"]), claims, sig_pk, org_pk)
 
 
 def verify_agent_chain(response: dict[str, Any], agent_id: str) -> VerifiedAgentKeys:
@@ -171,22 +171,21 @@ def verify_agent_chain(response: dict[str, Any], agent_id: str) -> VerifiedAgent
 
 
 def _verify_agent_chain(response: dict[str, Any], agent_id: str) -> VerifiedAgentKeys:
-    error = ChainError
     if not UUID_RE.fullmatch(agent_id):
-        raise error("agent id is not canonical")
-    branch = verified_branch(response, error)
+        raise ChainError("agent id is not canonical")
+    branch = verified_branch(response, ChainError)
     agent = verified_claims(
         response.get("agent_certificate"),
         branch.signing_public_key,
         JwsTyp.AGENT_CERT,
         AGENT_FIELDS,
-        error,
+        ChainError,
     )
     signing = jwk_to_public_key(response["signing_public_key"], expected_crv="Ed25519")
     encryption = jwk_to_public_key(response["encryption_public_key"], expected_crv="X25519")
     mls = jwk_to_public_key(response["mls_signing_public_key"], expected_crv="Ed25519")
     if not (is_valid_public_key(signing) and is_valid_public_key(mls)):
-        raise error("an agent Ed25519 key is not a strict public key")
+        raise ChainError("an agent Ed25519 key is not a strict public key")
     kem = jwk_to_pq_public_key(response["pq_encryption_public_key"])
     dsa = jwk_to_pq_signing_public_key(response["pq_signing_public_key"])
     key_gen = response["key_gen"]
@@ -202,7 +201,7 @@ def _verify_agent_chain(response: dict[str, Any], agent_id: str) -> VerifiedAgen
         "dsa": key_digest(dsa),
     }
     if isinstance(key_gen, bool) or any(agent[name] != value for name, value in committed.items()):
-        raise error("agent certificate does not match the returned keys")
+        raise ChainError("agent certificate does not match the returned keys")
     return VerifiedAgentKeys(
         agent_id,
         branch.org_id,
@@ -212,6 +211,7 @@ def _verify_agent_chain(response: dict[str, Any], agent_id: str) -> VerifiedAgen
         encryption,
         kem,
         mls,
+        branch.org_signing_public_key,
         _timestamp(response, "superseded_at"),
         _timestamp(response, "revoked_at"),
     )

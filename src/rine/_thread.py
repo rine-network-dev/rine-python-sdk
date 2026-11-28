@@ -126,4 +126,5 @@ def to_thread_entry(
         verification_status=msg.verification_status,
         type=msg.type,
         created_at=msg.created_at,
+        catch_up=msg.catch_up,
     )

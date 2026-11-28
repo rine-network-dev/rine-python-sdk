@@ -7,21 +7,15 @@ import time
 
 import pytest
 
-from rine._config import (
-    PROFILES_FILE,
-    RETIRED_SIGN_IN_FILE,
-    cache_token,
-    get_cached_token_entry,
-    resolve_api_url,
-    resolve_config_dir,
-)
+from rine._config import cache_token, get_cached_token_entry, resolve_api_url
+from rine._config_dir import RETIRED_SIGN_IN_FILE, resolve_config_dir
+from rine._config_location import PROFILES_FILE
 from rine._crypto.phrase import entropy_from_phrase
-from rine._crypto.pq_keys import UPGRADE_DETAIL
+from rine._crypto.upgrade_detail import UPGRADE_DETAIL
 from rine._owner import (
     OWNER_DIR_ENV,
     PHRASE_FILE,
     ROOT_KEY_FILE,
-    assert_owner_dir_allowed,
     load_root,
     remove_root,
     resolve_owner_dir,
@@ -56,38 +50,40 @@ def _entry(principal: str) -> Profile:
 
 
 class TestResolveConfigDir:
+    @pytest.fixture(autouse=True)
+    def _home(self, tmp_path, monkeypatch):
+        """A HOME and a cwd that hold no project ``.rine``, and no env override."""
+        monkeypatch.delenv("RINE_CONFIG_DIR", raising=False)
+        monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
+        monkeypatch.setenv("HOME", str(tmp_path))
+        work = tmp_path / "work"
+        work.mkdir()
+        monkeypatch.chdir(work)
+
     def test_env_var_takes_priority(self, tmp_path, monkeypatch):
         custom_dir = str(tmp_path / "custom")
         monkeypatch.setenv("RINE_CONFIG_DIR", custom_dir)
-        assert resolve_config_dir() == custom_dir
+        assert resolve_config_dir().path == custom_dir
 
-    def test_xdg_with_profiles(self, tmp_path, monkeypatch):
-        monkeypatch.delenv("RINE_CONFIG_DIR", raising=False)
+    def test_xdg_with_profiles(self, tmp_path):
         xdg_dir = tmp_path / ".config" / "rine"
         xdg_dir.mkdir(parents=True)
         (xdg_dir / PROFILES_FILE).write_text("{}")
-        monkeypatch.setattr("os.path.expanduser", lambda p: str(tmp_path / p.lstrip("~/")))
-        assert resolve_config_dir() == str(xdg_dir)
+        assert resolve_config_dir().path == str(xdg_dir)
 
-    def test_resolve_config_dir_when_candidate_holds_both_files_then_accepts_it(
-        self, tmp_path, monkeypatch
-    ):
-        monkeypatch.delenv("RINE_CONFIG_DIR", raising=False)
+    def test_resolve_config_dir_when_candidate_holds_both_files_then_accepts_it(self, tmp_path):
         xdg_dir = tmp_path / ".config" / "rine"
         xdg_dir.mkdir(parents=True)
         (xdg_dir / RETIRED_SIGN_IN_FILE).write_text("{}")
         (xdg_dir / PROFILES_FILE).write_text("{}")
-        monkeypatch.setattr("os.path.expanduser", lambda p: str(tmp_path / p.lstrip("~/")))
-        assert resolve_config_dir() == str(xdg_dir)
+        assert resolve_config_dir().path == str(xdg_dir)
 
     def test_resolve_config_dir_when_candidate_holds_only_the_retired_file_then_raises_upgrade(
         self, tmp_path, monkeypatch
     ):
-        monkeypatch.delenv("RINE_CONFIG_DIR", raising=False)
         xdg_dir = tmp_path / ".config" / "rine"
         xdg_dir.mkdir(parents=True)
         (xdg_dir / RETIRED_SIGN_IN_FILE).write_text("{}")
-        monkeypatch.setattr("os.path.expanduser", lambda p: str(tmp_path / p.lstrip("~/")))
         with pytest.raises(ConfigError) as excinfo:
             resolve_config_dir()
         assert str(excinfo.value) == UPGRADE_DETAIL
@@ -109,6 +105,21 @@ class TestResolveApiUrl:
     def test_env_override(self, monkeypatch):
         monkeypatch.setenv("RINE_API_URL", "https://custom.example.com/")
         assert resolve_api_url() == "https://custom.example.com"
+
+    @pytest.mark.parametrize(
+        ("given", "expected"),
+        [
+            ("https://x//", "https://x"),
+            ("https://x///", "https://x"),
+            ("https://x/a//", "https://x/a"),
+            ("https://x//a", "https://x//a"),
+            ("https://x", "https://x"),
+        ],
+    )
+    def test_every_trailing_slash_is_stripped(self, monkeypatch, given, expected):
+        # The same vectors rine-core's resolveApiUrl test runs.
+        monkeypatch.setenv("RINE_API_URL", given)
+        assert resolve_api_url() == expected
 
 
 class TestProfiles:
@@ -151,6 +162,15 @@ class TestProfiles:
         os.makedirs(tmp_config_dir, exist_ok=True)
         with open(path, "w") as f:
             f.write("not json{{{")
+        assert load_profiles(tmp_config_dir) == {}
+
+    def test_load_profiles_when_the_file_nests_too_deep_then_it_reads_as_empty(
+        self, tmp_config_dir
+    ):
+        """A profiles file too deep to parse is malformed, not a crash."""
+        os.makedirs(tmp_config_dir, exist_ok=True)
+        with open(os.path.join(tmp_config_dir, PROFILES_FILE), "w") as f:
+            f.write("[" * 100_000)  # past the C scanner's own depth limit
         assert load_profiles(tmp_config_dir) == {}
 
     def test_get_profile_returns_named_entry_and_none_for_unknown(self, tmp_config_dir):
@@ -232,17 +252,28 @@ class TestTokenCache:
         assert first_entry is not None and first_entry["access_token"] == "first-token"
         assert second_entry is not None and second_entry["access_token"] == "second-token"
 
+    def test_load_token_cache_when_the_file_nests_too_deep_then_it_reads_as_empty(
+        self, tmp_config_dir
+    ):
+        """A cache too deep to parse is malformed, not a crash."""
+        os.makedirs(tmp_config_dir, exist_ok=True)
+        with open(os.path.join(tmp_config_dir, "token_cache.json"), "w") as f:
+            f.write("[" * 100_000)  # past the C scanner's own depth limit
+        assert get_cached_token_entry(tmp_config_dir, str(agent_principal(AGENT_ID))) is None
+
 
 class TestOwnerDir:
     def test_resolve_owner_dir_honours_env(self, tmp_path, monkeypatch):
         owner = str(tmp_path / "owner")
         monkeypatch.setenv(OWNER_DIR_ENV, owner)
-        assert resolve_owner_dir() == os.path.abspath(owner)
+        assert resolve_owner_dir(resolve_config_dir()) == os.path.abspath(owner)
 
     def test_resolve_owner_dir_defaults_under_config(self, tmp_path, monkeypatch):
         monkeypatch.delenv(OWNER_DIR_ENV, raising=False)
         monkeypatch.setattr("os.path.expanduser", lambda p: str(tmp_path / p.lstrip("~/")))
-        assert resolve_owner_dir().endswith(os.path.join(".config", "rine-owner"))
+        assert resolve_owner_dir(resolve_config_dir()).endswith(
+            os.path.join(".config", "rine-owner")
+        )
 
     def test_save_root_writes_key_and_phrase(self, tmp_path):
         owner_dir = str(tmp_path / "owner")
@@ -279,47 +310,6 @@ class TestOwnerDir:
 
         assert (owner_dir / ROOT_KEY_FILE).read_text() == other
         assert not (owner_dir / PHRASE_FILE).exists()
-
-    def test_assert_owner_dir_allowed_rejects_a_git_worktree(self, tmp_path):
-        (tmp_path / ".git").mkdir()
-        with pytest.raises(ConfigError):
-            assert_owner_dir_allowed(str(tmp_path / "owner"))
-
-    def test_assert_owner_dir_allowed_rejects_project_rine(self, tmp_path, monkeypatch):
-        monkeypatch.chdir(tmp_path)
-        with pytest.raises(ConfigError):
-            assert_owner_dir_allowed(str(tmp_path / ".rine"))
-
-    def test_assert_owner_dir_allowed_rejects_a_symlink_into_a_git_worktree(self, tmp_path):
-        repo = tmp_path / "dotfiles"
-        (repo / ".git").mkdir(parents=True)
-        link = tmp_path / "link"
-        link.symlink_to(repo)
-        with pytest.raises(ConfigError, match="git worktree"):
-            assert_owner_dir_allowed(str(link / "owner"))
-
-    def test_assert_owner_dir_allowed_rejects_a_dotdot_alias_of_project_rine(
-        self, tmp_path, monkeypatch
-    ):
-        monkeypatch.chdir(tmp_path)
-        (tmp_path / "sub").mkdir()
-        with pytest.raises(ConfigError, match="project .rine"):
-            assert_owner_dir_allowed(str(tmp_path / "sub" / ".." / ".rine"))
-
-    @pytest.mark.parametrize("nested", ["", "owner"])
-    def test_assert_owner_dir_allowed_rejects_the_runtime_config_dir_and_its_children(
-        self, tmp_path, nested
-    ):
-        config_dir = tmp_path / "cfg"
-        with pytest.raises(ConfigError, match="runtime config directory"):
-            assert_owner_dir_allowed(str(config_dir / nested), str(config_dir))
-
-    def test_assert_owner_dir_allowed_rejects_an_owner_dir_that_holds_the_config_dir(
-        self, tmp_path
-    ):
-        owner_dir = tmp_path / "owner"
-        with pytest.raises(ConfigError, match="runtime config directory"):
-            assert_owner_dir_allowed(str(owner_dir), str(owner_dir / "cfg"))
 
     def test_load_root_when_empty_then_none(self, tmp_path):
         assert load_root(str(tmp_path / "empty")) is None

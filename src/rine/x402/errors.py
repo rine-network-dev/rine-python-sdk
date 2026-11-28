@@ -39,6 +39,14 @@ class X402ErrorCode:
     # The sender check could not run (its signing key could not be looked up). Nothing
     # was paid or settled; the same message passes once the lookup works, so retry.
     SENDER_UNVERIFIABLE = "sender-unverifiable"
+    # The spend policy on disk cannot be trusted (edited after the org signed it,
+    # signed for another agent, or unsigned where only a signed one counts): every
+    # payment needs a person's yes, and a surface with no one to ask refuses.
+    POLICY_UNTRUSTED = "policy-untrusted"
+    # Under RINE_SPEND_POLICY=signed the signed policy asks a person before this
+    # payment (above its auto-pay line, or a re-pay it does not allow), and the
+    # surface has no one to ask.
+    NEEDS_CONFIRMATION = "needs-confirmation"
 
 
 class X402Error(Exception):

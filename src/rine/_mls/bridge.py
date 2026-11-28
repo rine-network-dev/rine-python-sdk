@@ -37,7 +37,7 @@ async def with_sync_http(client: Any, work: Callable[[Any], T]) -> T:
 
     def _run() -> T:
         http = SyncHttpClient(
-            config_dir=client._config_dir,
+            config_dir=client._config_dir.path,
             api_url=client._api_url,
             timeout=client._timeout,
             keys_cache=client._http._keys_cache,

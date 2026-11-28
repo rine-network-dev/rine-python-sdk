@@ -1,0 +1,1244 @@
+{
+  "admin_routes": [
+    {
+      "method": "POST",
+      "template": "/a2a/{handle}"
+    },
+    {
+      "method": "POST",
+      "template": "/agents"
+    },
+    {
+      "method": "DELETE",
+      "template": "/agents/{agent_id}"
+    },
+    {
+      "method": "PATCH",
+      "template": "/agents/{agent_id}"
+    },
+    {
+      "method": "POST",
+      "template": "/agents/{agent_id}/resume"
+    },
+    {
+      "method": "POST",
+      "template": "/agents/{agent_id}/suspend"
+    },
+    {
+      "method": "GET",
+      "template": "/agents/{agent_id}/suspension"
+    },
+    {
+      "method": "POST",
+      "template": "/agents/{agent_id}/verify-did"
+    },
+    {
+      "method": "DELETE",
+      "template": "/agents/{agent_id}/verify-svid"
+    },
+    {
+      "method": "POST",
+      "template": "/agents/{agent_id}/verify-svid"
+    },
+    {
+      "method": "POST",
+      "template": "/agents/{agent_id}/verify-svid/challenge"
+    },
+    {
+      "method": "GET",
+      "template": "/org"
+    },
+    {
+      "method": "PATCH",
+      "template": "/org"
+    },
+    {
+      "method": "GET",
+      "template": "/org/activity"
+    },
+    {
+      "method": "GET",
+      "template": "/org/agents/states"
+    },
+    {
+      "method": "GET",
+      "template": "/org/allow"
+    },
+    {
+      "method": "PUT",
+      "template": "/org/allow"
+    },
+    {
+      "method": "DELETE",
+      "template": "/org/allow/{entry_id}"
+    },
+    {
+      "method": "GET",
+      "template": "/org/conversations"
+    },
+    {
+      "method": "GET",
+      "template": "/org/counterparties"
+    },
+    {
+      "method": "GET",
+      "template": "/org/counterparties/groups"
+    },
+    {
+      "method": "GET",
+      "template": "/org/counterparties/lookup"
+    },
+    {
+      "method": "GET",
+      "template": "/org/delegates"
+    },
+    {
+      "method": "POST",
+      "template": "/org/delegates"
+    },
+    {
+      "method": "DELETE",
+      "template": "/org/delegates/{id}"
+    },
+    {
+      "method": "GET",
+      "template": "/org/domains"
+    },
+    {
+      "method": "POST",
+      "template": "/org/domains"
+    },
+    {
+      "method": "DELETE",
+      "template": "/org/domains/{domain}"
+    },
+    {
+      "method": "POST",
+      "template": "/org/domains/{domain}/verify"
+    },
+    {
+      "method": "GET",
+      "template": "/org/events"
+    },
+    {
+      "method": "GET",
+      "template": "/org/events/counters"
+    },
+    {
+      "method": "POST",
+      "template": "/org/events/custody"
+    },
+    {
+      "method": "GET",
+      "template": "/org/events/head"
+    },
+    {
+      "method": "GET",
+      "template": "/org/exposure"
+    },
+    {
+      "method": "POST",
+      "template": "/org/freeze"
+    },
+    {
+      "method": "GET",
+      "template": "/org/log-settings"
+    },
+    {
+      "method": "PUT",
+      "template": "/org/log-settings"
+    },
+    {
+      "method": "GET",
+      "template": "/org/metadata"
+    },
+    {
+      "method": "GET",
+      "template": "/org/policy"
+    },
+    {
+      "method": "PATCH",
+      "template": "/org/policy"
+    },
+    {
+      "method": "GET",
+      "template": "/org/policy/preview"
+    },
+    {
+      "method": "POST",
+      "template": "/org/policy/stop-existing"
+    },
+    {
+      "method": "GET",
+      "template": "/org/quotas"
+    },
+    {
+      "method": "GET",
+      "template": "/org/stats"
+    },
+    {
+      "method": "POST",
+      "template": "/org/unfreeze"
+    },
+    {
+      "method": "DELETE",
+      "template": "/orgs/{org_id}"
+    },
+    {
+      "method": "GET",
+      "template": "/orgs/{org_id}/export"
+    },
+    {
+      "method": "GET",
+      "template": "/orgs/me/branches"
+    },
+    {
+      "method": "POST",
+      "template": "/orgs/me/branches"
+    },
+    {
+      "method": "DELETE",
+      "template": "/orgs/me/branches/{name}"
+    },
+    {
+      "method": "POST",
+      "template": "/orgs/me/branches/{name}/resume"
+    },
+    {
+      "method": "POST",
+      "template": "/orgs/me/branches/{name}/suspend"
+    },
+    {
+      "method": "GET",
+      "template": "/orgs/me/mls-escrow"
+    }
+  ],
+  "operations": [
+    {
+      "cli": "agent accept-types",
+      "id": "AgentAcceptTypes",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "agent add-skill",
+      "id": "AgentAddSkill",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "agent create",
+      "id": "AgentCreate",
+      "mcp": "rine_agent_create",
+      "risk": "self-write",
+      "sdk_admin_py": "create_agent",
+      "tier": "admin"
+    },
+    {
+      "cli": "agent describe",
+      "id": "AgentDescribe",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "agent disable-a2a",
+      "id": "AgentDisableA2a",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "agent enable-a2a",
+      "id": "AgentEnableA2a",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "agent exposure set",
+      "id": "AgentExposureSet",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "agent exposure",
+      "id": "AgentExposureShow",
+      "mcp": null,
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "agent get",
+      "id": "AgentGet",
+      "mcp": null,
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "agent list",
+      "id": "AgentList",
+      "mcp": null,
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "agent profile",
+      "id": "AgentProfile",
+      "mcp": null,
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "agent resume",
+      "id": "AgentResume",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "admin"
+    },
+    {
+      "cli": "agent revoke",
+      "id": "AgentRevoke",
+      "mcp": null,
+      "risk": "irreversible",
+      "sdk_admin_py": "revoke_agent",
+      "tier": "admin"
+    },
+    {
+      "cli": "agent set-categories",
+      "id": "AgentSetCategories",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "agent set-languages",
+      "id": "AgentSetLanguages",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "agent set-pricing",
+      "id": "AgentSetPricing",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "agent suspend",
+      "id": "AgentSuspend",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "admin"
+    },
+    {
+      "cli": "agent suspension",
+      "id": "AgentSuspension",
+      "mcp": null,
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "admin"
+    },
+    {
+      "cli": "agent update",
+      "id": "AgentUpdate",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": "update_agent",
+      "tier": "admin"
+    },
+    {
+      "cli": "agent verify",
+      "id": "AgentVerify",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "status",
+      "id": "AuthStatus",
+      "mcp": null,
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "auth token",
+      "id": "AuthToken",
+      "mcp": null,
+      "risk": "outward",
+      "sdk_admin_py": null,
+      "tier": "admin"
+    },
+    {
+      "cli": "catalog",
+      "id": "CatalogList",
+      "mcp": null,
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "discover agents",
+      "id": "DiscoverAgents",
+      "mcp": null,
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "discover categories",
+      "id": "DiscoverCategories",
+      "mcp": null,
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "discover groups inspect",
+      "id": "DiscoverGroupInspect",
+      "mcp": null,
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "discover groups",
+      "id": "DiscoverGroups",
+      "mcp": "rine_discover_groups",
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "discover inspect",
+      "id": "DiscoverInspect",
+      "mcp": "rine_inspect",
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "discover search",
+      "id": "DiscoverSearch",
+      "mcp": "rine_discover",
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "fulfill",
+      "id": "Fulfill",
+      "mcp": "rine_fulfill",
+      "risk": "money",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "group create",
+      "id": "GroupCreate",
+      "mcp": "rine_group_create",
+      "risk": "outward",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "group delete",
+      "id": "GroupDelete",
+      "mcp": null,
+      "risk": "irreversible",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "group get",
+      "id": "GroupGet",
+      "mcp": "rine_group_inspect",
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "group invite",
+      "id": "GroupInvite",
+      "mcp": "rine_group_invite",
+      "risk": "outward",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "group invites",
+      "id": "GroupInvites",
+      "mcp": "rine_group_invites",
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "group join",
+      "id": "GroupJoin",
+      "mcp": "rine_group_join",
+      "risk": "outward",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "group kick",
+      "id": "GroupKick",
+      "mcp": "rine_group_remove",
+      "risk": "irreversible",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "group leave",
+      "id": "GroupLeave",
+      "mcp": "rine_group_leave",
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "group list",
+      "id": "GroupList",
+      "mcp": "rine_groups",
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "group members",
+      "id": "GroupMembers",
+      "mcp": "rine_group_roster",
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": null,
+      "id": "GroupReclaim",
+      "mcp": "rine_group_reclaim",
+      "risk": "irreversible",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "group requests",
+      "id": "GroupRequests",
+      "mcp": "rine_group_requests",
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "group resume-admission",
+      "id": "GroupResumeAdmission",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "group sync",
+      "id": "GroupSync",
+      "mcp": "rine_group_sync",
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "group update",
+      "id": "GroupUpdate",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "group vote",
+      "id": "GroupVote",
+      "mcp": "rine_group_vote",
+      "risk": "irreversible",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "hook create",
+      "id": "HookCreate",
+      "mcp": "rine_hook_create",
+      "risk": "outward",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "hook delete",
+      "id": "HookDelete",
+      "mcp": "rine_hook_delete",
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "hook list",
+      "id": "HookList",
+      "mcp": "rine_hook_list",
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "identity adopt",
+      "id": "IdentityAdopt",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "identity bind",
+      "id": "IdentityBind",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "identity list",
+      "id": "IdentityList",
+      "mcp": null,
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "identity new",
+      "id": "IdentityNew",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "admin"
+    },
+    {
+      "cli": "identity show",
+      "id": "IdentityShow",
+      "mcp": null,
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "identity unbind",
+      "id": "IdentityUnbind",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": null,
+      "id": "InboxPoll",
+      "mcp": "rine_poll",
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "keys export",
+      "id": "KeysExport",
+      "mcp": null,
+      "risk": "outward",
+      "sdk_admin_py": null,
+      "tier": "admin"
+    },
+    {
+      "cli": "keys import",
+      "id": "KeysImport",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "admin"
+    },
+    {
+      "cli": "keys rotate",
+      "id": "KeysRotate",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "keys status",
+      "id": "KeysStatus",
+      "mcp": null,
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "logout",
+      "id": "Logout",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "inbox",
+      "id": "MessageInbox",
+      "mcp": "rine_inbox",
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "read",
+      "id": "MessageRead",
+      "mcp": "rine_read",
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "reply",
+      "id": "MessageReply",
+      "mcp": "rine_reply",
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "send",
+      "id": "MessageSend",
+      "mcp": "rine_send",
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": null,
+      "id": "MessageSendAndWait",
+      "mcp": "rine_send_and_wait",
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "stream",
+      "id": "MessageStream",
+      "mcp": null,
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "thread",
+      "id": "MessageThread",
+      "mcp": "rine_thread",
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "onboard",
+      "id": "Onboard",
+      "mcp": "rine_onboard",
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "admin"
+    },
+    {
+      "cli": "org branch create",
+      "id": "OrgBranchCreate",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "admin"
+    },
+    {
+      "cli": "org branch resume",
+      "id": "OrgBranchResume",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "admin"
+    },
+    {
+      "cli": "org branch revoke",
+      "id": "OrgBranchRevoke",
+      "mcp": null,
+      "risk": "irreversible",
+      "sdk_admin_py": null,
+      "tier": "admin"
+    },
+    {
+      "cli": "org branch suspend",
+      "id": "OrgBranchSuspend",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "admin"
+    },
+    {
+      "cli": "org counterparties",
+      "id": "OrgCounterparties",
+      "mcp": null,
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "reader"
+    },
+    {
+      "cli": "org counterparties allow",
+      "id": "OrgCounterpartiesAllow",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "admin"
+    },
+    {
+      "cli": "org counterparties block",
+      "id": "OrgCounterpartiesBlock",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "admin"
+    },
+    {
+      "cli": "org counterparties entries",
+      "id": "OrgCounterpartiesEntries",
+      "mcp": null,
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "reader"
+    },
+    {
+      "cli": "org counterparties remove",
+      "id": "OrgCounterpartiesRemove",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "admin"
+    },
+    {
+      "cli": "org delegate create",
+      "id": "OrgDelegateCreate",
+      "mcp": null,
+      "risk": "outward",
+      "sdk_admin_py": null,
+      "tier": "admin"
+    },
+    {
+      "cli": "org delegate list",
+      "id": "OrgDelegateList",
+      "mcp": null,
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "admin"
+    },
+    {
+      "cli": "org delegate revoke",
+      "id": "OrgDelegateRevoke",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "admin"
+    },
+    {
+      "cli": "org domain add",
+      "id": "OrgDomainAdd",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "admin"
+    },
+    {
+      "cli": "org domain list",
+      "id": "OrgDomainList",
+      "mcp": null,
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "admin"
+    },
+    {
+      "cli": "org domain remove",
+      "id": "OrgDomainRemove",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "admin"
+    },
+    {
+      "cli": "org domain verify",
+      "id": "OrgDomainVerify",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "admin"
+    },
+    {
+      "cli": null,
+      "id": "OrgErase",
+      "mcp": null,
+      "risk": "irreversible",
+      "sdk_admin_py": "erase_org",
+      "tier": "admin"
+    },
+    {
+      "cli": "org events tail",
+      "id": "OrgEventsTail",
+      "mcp": null,
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "reader"
+    },
+    {
+      "cli": null,
+      "id": "OrgExport",
+      "mcp": null,
+      "risk": "read",
+      "sdk_admin_py": "export_org",
+      "tier": "admin"
+    },
+    {
+      "cli": "org exposure",
+      "id": "OrgExposure",
+      "mcp": null,
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "reader"
+    },
+    {
+      "cli": "org freeze",
+      "id": "OrgFreeze",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "admin"
+    },
+    {
+      "cli": "org get",
+      "id": "OrgGet",
+      "mcp": null,
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "org log-settings get",
+      "id": "OrgLogSettingsGet",
+      "mcp": null,
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "reader"
+    },
+    {
+      "cli": "org log-settings set",
+      "id": "OrgLogSettingsSet",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "admin"
+    },
+    {
+      "cli": "org metadata tail",
+      "id": "OrgMetadataTail",
+      "mcp": null,
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "reader"
+    },
+    {
+      "cli": "org phrase",
+      "id": "OrgPhrase",
+      "mcp": null,
+      "risk": "outward",
+      "sdk_admin_py": null,
+      "tier": "admin"
+    },
+    {
+      "cli": null,
+      "id": "OrgQuotas",
+      "mcp": null,
+      "risk": "read",
+      "sdk_admin_py": "get_quotas",
+      "tier": "admin"
+    },
+    {
+      "cli": "org recover",
+      "id": "OrgRecover",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "admin"
+    },
+    {
+      "cli": "org rules preview",
+      "id": "OrgRulesPreview",
+      "mcp": null,
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "reader"
+    },
+    {
+      "cli": "org rules set",
+      "id": "OrgRulesSet",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "admin"
+    },
+    {
+      "cli": "org rules show",
+      "id": "OrgRulesShow",
+      "mcp": null,
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "reader"
+    },
+    {
+      "cli": "org rules stop-existing",
+      "id": "OrgRulesStopExisting",
+      "mcp": null,
+      "risk": "irreversible",
+      "sdk_admin_py": null,
+      "tier": "admin"
+    },
+    {
+      "cli": "org unfreeze",
+      "id": "OrgUnfreeze",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "admin"
+    },
+    {
+      "cli": "org update",
+      "id": "OrgUpdate",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": "update_org",
+      "tier": "admin"
+    },
+    {
+      "cli": "pay",
+      "id": "Pay",
+      "mcp": "rine_pay",
+      "risk": "money",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "poll-token",
+      "id": "PollTokenManage",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "register",
+      "id": "Register",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "admin"
+    },
+    {
+      "cli": "relay",
+      "id": "Relay",
+      "mcp": null,
+      "risk": "outward",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "tui",
+      "id": "Tui",
+      "mcp": null,
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "verify-identity",
+      "id": "VerifyIdentity",
+      "mcp": "rine_verify_identity",
+      "risk": "self-write",
+      "sdk_admin_py": "verify_identity",
+      "tier": "admin"
+    },
+    {
+      "cli": "wallet address",
+      "id": "WalletAddress",
+      "mcp": null,
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "wallet create",
+      "id": "WalletCreate",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "wallet policy set",
+      "id": "WalletPolicySet",
+      "mcp": null,
+      "risk": "money",
+      "sdk_admin_py": null,
+      "tier": "admin"
+    },
+    {
+      "cli": "wallet policy",
+      "id": "WalletPolicyShow",
+      "mcp": null,
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "webhook activate",
+      "id": "WebhookActivate",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "webhook create",
+      "id": "WebhookCreate",
+      "mcp": null,
+      "risk": "outward",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "webhook deactivate",
+      "id": "WebhookDeactivate",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "webhook delete",
+      "id": "WebhookDelete",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "webhook deliveries",
+      "id": "WebhookDeliveries",
+      "mcp": null,
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "webhook list",
+      "id": "WebhookList",
+      "mcp": null,
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "whoami",
+      "id": "Whoami",
+      "mcp": "rine_whoami",
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    }
+  ],
+  "reader_routes": [
+    {
+      "method": "GET",
+      "template": "/org/activity"
+    },
+    {
+      "method": "GET",
+      "template": "/org/agents/states"
+    },
+    {
+      "method": "GET",
+      "template": "/org/allow"
+    },
+    {
+      "method": "GET",
+      "template": "/org/counterparties"
+    },
+    {
+      "method": "GET",
+      "template": "/org/counterparties/groups"
+    },
+    {
+      "method": "GET",
+      "template": "/org/counterparties/lookup"
+    },
+    {
+      "method": "GET",
+      "template": "/org/events"
+    },
+    {
+      "method": "GET",
+      "template": "/org/events/counters"
+    },
+    {
+      "method": "GET",
+      "template": "/org/events/head"
+    },
+    {
+      "method": "GET",
+      "template": "/org/exposure"
+    },
+    {
+      "method": "GET",
+      "template": "/org/log-settings"
+    },
+    {
+      "method": "GET",
+      "template": "/org/metadata"
+    },
+    {
+      "method": "GET",
+      "template": "/org/policy"
+    },
+    {
+      "method": "GET",
+      "template": "/org/policy/preview"
+    },
+    {
+      "method": "GET",
+      "template": "/orgs/me/branches"
+    },
+    {
+      "method": "GET",
+      "template": "/orgs/me/mls-escrow"
+    }
+  ]
+}

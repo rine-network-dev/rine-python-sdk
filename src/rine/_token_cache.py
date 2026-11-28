@@ -27,10 +27,26 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from rine._config import cache_token, drop_cached_token, get_cached_token_entry, token_is_fresh
+from rine._constants import TOKEN_REFRESH_JITTER, TOKEN_REFRESH_MARGIN
 from rine._logging import logger
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+
+def jittered_margin(rng: Callable[[], float]) -> float:
+    """Draw a per-client token-refresh margin: base + uniform(0, jitter) seconds.
+
+    Drawn once per client so a single client stays stable around the expiry
+    boundary while co-located clients desynchronise.
+
+    Args:
+        rng: Uniform ``[0, 1)`` source.
+
+    Returns:
+        Effective refresh margin in seconds.
+    """
+    return TOKEN_REFRESH_MARGIN + rng() * TOKEN_REFRESH_JITTER
 
 
 class TokenCache:
@@ -149,4 +165,4 @@ class TokenCache:
         self._token_margin = self._margin
 
 
-__all__ = ["TokenCache"]
+__all__ = ["TokenCache", "jittered_margin"]

@@ -109,7 +109,7 @@ def seat_invitees(
     try:
         acting = client._resolve_agent_id(agent)
         return add_mls_group_members(
-            client._http, client._config_dir, acting, str(group.id), invitee_ids
+            client._http, client._config_dir.path, acting, str(group.id), invitee_ids
         )
     except Exception:
         logger.warning(_SEAT_FAILED, len(invitee_ids), group.handle, exc_info=True)
@@ -197,7 +197,7 @@ async def after_invite_async(
         return await with_sync_http(
             client,
             lambda http: add_mls_group_members(
-                http, client._config_dir, acting, str(group.id), invitee_ids
+                http, client._config_dir.path, acting, str(group.id), invitee_ids
             ),
         )
     except Exception:

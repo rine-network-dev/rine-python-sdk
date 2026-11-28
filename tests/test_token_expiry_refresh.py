@@ -27,6 +27,7 @@ import httpx
 import respx
 
 from rine._http import AsyncHttpClient, SyncHttpClient
+from rine._route_tier import ADMIN_SCOPE
 from rine.testing import write_agent_identity
 
 API = "https://rine.network"
@@ -256,7 +257,7 @@ class TestA401IsNowUnexpected:
 
         🔴 No behavioural assertion is available here and it would be misleading
         to dress this up as one. ``TokenCache.fresh_token`` requires
-        ``self._auth.tokens.token`` to be truthy, so a deadline an invalidation
+        ``self._auth.tokens(ADMIN_SCOPE).token`` to be truthy, so a deadline an invalidation
         left behind is never read, and the fetch that follows overwrites it
         unconditionally. What this pins is that the two fields are cleared
         TOGETHER: reorder that fast path to consult the deadline first and a
@@ -269,11 +270,11 @@ class TestA401IsNowUnexpected:
         async_client = _async_client(rig, tmp_config_dir)
         try:
             for client in (sync_client, async_client):
-                client._auth.tokens.token = "stale"
-                client._auth.tokens.expires_at = rig.now + _TTL
-                client._invalidate_token()
-                assert client._auth.tokens.token is None
-                assert client._auth.tokens.expires_at == 0.0
+                client._auth.tokens(ADMIN_SCOPE).token = "stale"
+                client._auth.tokens(ADMIN_SCOPE).expires_at = rig.now + _TTL
+                client._invalidate_token(ADMIN_SCOPE)
+                assert client._auth.tokens(ADMIN_SCOPE).token is None
+                assert client._auth.tokens(ADMIN_SCOPE).expires_at == 0.0
         finally:
             # Both were left open before, which leaks an httpx transport per run
             # and — for the async one — draws an "unclosed client" warning that

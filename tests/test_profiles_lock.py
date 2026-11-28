@@ -12,7 +12,7 @@ import threading
 import time
 from typing import TYPE_CHECKING
 
-from rine._config import PROFILES_FILE
+from rine._config_location import PROFILES_FILE
 from rine._profiles import add_profile_if_absent, load_profiles
 
 if TYPE_CHECKING:

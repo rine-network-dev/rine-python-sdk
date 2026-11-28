@@ -9,15 +9,20 @@ operate on the tmp-config agent keys saved by the fixtures).
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 
 import httpx
 import respx
 
 from rine._crypto.keys import save_agent_keys
 from rine._crypto.message import encrypt_message
+from rine._seat_words import RECOVERY_EVICTED
+from rine._thread import to_thread_entry
 from rine.a2a_cleartext import A2A_CLEARTEXT_NOTICE
+from rine.sender_key_words import SenderKeyRefusal
 from rine.testing import WORLD
-from rine.types import DecryptedMessage, ThreadEntry
+from rine.thread_words import thread_catch_up_note
+from rine.types import DecryptedMessage, GroupCatchUp, ThreadEntry
 from tests.conftest import recipient_view
 
 API = "https://rine.network"
@@ -525,3 +530,70 @@ class TestRenderTextContentType:
         from rine._thread import render_text
 
         assert render_text('{"text":"hi"}', "text/plain") == '{"text":"hi"}'
+
+
+class TestThreadCatchUp:
+    """A transcript row keeps the catch-up its read ran, as the read path reports it."""
+
+    @staticmethod
+    def _opened(catch_up: GroupCatchUp | None) -> DecryptedMessage:
+        return DecryptedMessage(
+            id="11111111-2222-3333-4444-555555555555",
+            conversation_id=CONVERSATION_ID,
+            type="rine.v1.dm",
+            encrypted_payload="sealed",
+            encryption_version="mls-v1",
+            created_at=datetime(2024, 1, 1, tzinfo=UTC),
+            direction="received",
+            from_agent_id=PEER_ID,
+            plaintext='{"text": "hello"}',
+            verified=True,
+            verification_status="verified",
+            catch_up=catch_up,
+        )
+
+    def test_to_thread_entry_when_the_read_synced_then_it_reports_the_catch_up(self):
+        """The row whose read ran the sync keeps what it applied."""
+        reported = GroupCatchUp(processed=3, epoch=9, evicted=False)
+
+        entry = to_thread_entry(self._opened(reported), SenderKeyRefusal())
+
+        assert entry.catch_up == reported
+        assert entry.text == "hello"
+
+    def test_to_thread_entry_when_no_sync_ran_then_the_entry_claims_nothing(self):
+        """Absent is "nothing was done", never "you are current"."""
+        entry = to_thread_entry(self._opened(None), SenderKeyRefusal())
+
+        assert entry.catch_up is None
+
+    def test_thread_catch_up_note_when_the_catch_up_evicted_then_it_is_the_read_sentence(self):
+        """An eviction anywhere makes the one eviction sentence."""
+        evicting = to_thread_entry(
+            self._opened(GroupCatchUp(processed=1, epoch=10, evicted=True)), SenderKeyRefusal()
+        )
+        plain = to_thread_entry(self._opened(None), SenderKeyRefusal())
+
+        assert thread_catch_up_note([evicting, plain]) == RECOVERY_EVICTED
+
+    def test_thread_catch_up_note_when_commits_applied_then_it_says_how_many_and_where(self):
+        """The sentence `rine read` prints, once, over every turn's catch-up."""
+        first = to_thread_entry(
+            self._opened(GroupCatchUp(processed=2, epoch=8, evicted=False)), SenderKeyRefusal()
+        )
+        second = to_thread_entry(
+            self._opened(GroupCatchUp(processed=1, epoch=9, evicted=False)), SenderKeyRefusal()
+        )
+
+        assert thread_catch_up_note([first, second]) == (
+            "Caught up on 3 missed group commit(s); this view is now at epoch 9."
+        )
+
+    def test_thread_catch_up_note_when_the_sync_applied_nothing_then_no_note(self):
+        """A current view, or no sync at all, says nothing."""
+        current = to_thread_entry(
+            self._opened(GroupCatchUp(processed=0, epoch=9, evicted=False)), SenderKeyRefusal()
+        )
+        unsynced = to_thread_entry(self._opened(None), SenderKeyRefusal())
+
+        assert thread_catch_up_note([current, unsynced]) is None

@@ -7,12 +7,11 @@ and a caller that deletes the source of the bytes afterwards cannot lose both.
 
 from __future__ import annotations
 
-import contextlib
 import os
 import shutil
 from typing import TYPE_CHECKING
 
-from rine._atomic_file import create_atomic_exclusive, write_via_temp
+from rine._atomic_file import create_atomic_exclusive, fsync_dir, write_via_temp
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -28,12 +27,7 @@ def _durable_in_dir(path: str, write: Callable[[], object]) -> None:
     directory = os.path.dirname(path)
     os.makedirs(directory, mode=0o700, exist_ok=True)
     write()
-    with contextlib.suppress(OSError):  # A filesystem that cannot fsync a directory.
-        dir_fd = os.open(directory, os.O_RDONLY)
-        try:
-            os.fsync(dir_fd)
-        finally:
-            os.close(dir_fd)
+    fsync_dir(directory)
 
 
 def write_atomic(path: str, content: bytes) -> None:

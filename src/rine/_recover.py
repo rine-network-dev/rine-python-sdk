@@ -10,7 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from rine._config import cache_token
+from rine._config import cache_token, load_token_cache, save_token_cache
+from rine._config_location import config_dir_at
 from rine._crypto.derive_nodes import derive_branch, derive_org
 from rine._crypto.keys import save_agent_keys
 from rine._crypto.org_words import org_words
@@ -18,9 +19,9 @@ from rine._crypto.phrase import entropy_from_phrase
 from rine._custody import Signer
 from rine._http import _USER_AGENT, SyncHttpClient, _check_response, _fetch_oauth_token
 from rine._mls.escrow_gap_list import GapMarker, list_gap_markers
-from rine._owner import assert_fresh_owner_dir, resolve_owner_dir, save_root
+from rine._owner import assert_fresh_owner_dir, remove_root, resolve_owner_dir, save_root
 from rine._principal import org_principal
-from rine._profiles import DEFAULT_PROFILE, add_profile_if_absent
+from rine._profiles import DEFAULT_PROFILE, add_profile_if_absent, remove_profile
 from rine._recover_agents import AgentRecovery, AgentRecoveryStatus, check_agent
 from rine._recover_reseat import GroupReseat, reseat_closed_groups
 from rine._types import Profile
@@ -72,6 +73,20 @@ def _reseat_restored(
         client.close()
 
 
+def _forget_owner(owner: str, principal: str, profile: str | None) -> None:
+    """Undo the owner-dir writes of a recovery whose reseat failed.
+
+    The dir then holds no org, as before the run, so a second recovery is not refused.
+    ``profile`` is the one this run added, or ``None`` when it was there already.
+    """
+    remove_root(owner)
+    if profile is not None:
+        remove_profile(owner, profile)
+    cache = load_token_cache(owner)
+    cache.pop(principal, None)
+    save_token_cache(owner, cache)
+
+
 def recover_org(
     api_url: str,
     config_dir: str,
@@ -85,7 +100,8 @@ def recover_org(
 
     ``on_org_words`` runs before any network call so the user can check the words
     against a record. Nothing is written until the server has confirmed the org
-    and every agent was checked.
+    and every agent was checked. A reseat that fails removes what the owner
+    directory received, so running it again is not refused.
 
     Args:
         api_url: API base URL.
@@ -105,8 +121,9 @@ def recover_org(
     """
     import httpx
 
-    owner = owner_dir or resolve_owner_dir()
-    assert_fresh_owner_dir(owner, config_dir)
+    directory = config_dir_at(config_dir)
+    owner = owner_dir or resolve_owner_dir(directory)
+    assert_fresh_owner_dir(owner, directory)
     root = entropy_from_phrase(phrase)
     org = derive_org(root)
     words = org_words(org.org_id)
@@ -134,13 +151,16 @@ def recover_org(
     for c in checked:
         if c.keys is not None:
             save_agent_keys(config_dir, c.recovery.agent_id, c.keys)
+    principal = str(signer.principal)
     save_root(owner, root)
-    add_profile_if_absent(
-        owner, profile, Profile(org_id=org.org_id, principal=str(signer.principal))
-    )
-    cache_token(owner, str(signer.principal), access_token, expires_in)
+    added = add_profile_if_absent(owner, profile, Profile(org_id=org.org_id, principal=principal))
+    cache_token(owner, principal, access_token, expires_in)
     restored = [r.agent_id for r in recovered if r.status is AgentRecoveryStatus.RESTORED]
-    closed_groups = _reseat_restored(api_url, config_dir, owner, profile, restored)
+    try:
+        closed_groups = _reseat_restored(api_url, config_dir, owner, profile, restored)
+    except BaseException:
+        _forget_owner(owner, principal, profile if added else None)
+        raise
     return RecoveryReport(
         org_id=org.org_id,
         org_words=words,

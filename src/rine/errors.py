@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from enum import StrEnum
 from http import HTTPStatus
-from typing import TYPE_CHECKING, Literal, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol, TypeVar
 
 # Safe as a module-level import in the module every other one imports: ``format``
 # is a leaf, with no runtime imports of its own at all.
@@ -27,16 +27,27 @@ class RineError(Exception):
 class RineApiError(RineError):
     """HTTP API error with status code and detail.
 
+    ``code`` is the server's machine-readable error code (the ``error`` member of a
+    rine error body, e.g. ``not_in_electorate``) and ``body`` the parsed JSON object, both
+    set by :func:`raise_for_status` and ``None`` when the response carried none or the
+    error was built by hand. Branch on ``code``, never on ``detail``: the detail is a
+    sentence written for an operator and rewritten whenever the wording improves.
+
     Args:
         status: HTTP status code.
         detail: Human-readable error description.
         raw: Optional raw response body.
     """
 
+    code: str | None
+    body: dict[str, object] | None
+
     def __init__(self, status: int, detail: str, raw: object = None) -> None:
         self.status = status
         self.detail = detail
         self.raw = raw
+        self.code = None
+        self.body = None
         super().__init__(f"{status}: {detail}")
 
 
@@ -382,6 +393,106 @@ class ConfigError(RineError):
     """
 
 
+class HookSecretStoreError(ConfigError):
+    """The local secret of a funnel hook cannot be used; ``path`` is the file or lock it names.
+
+    Sentences and fields match ``rine-core``'s ``HookSecretStoreError``.
+    """
+
+    def __init__(self, path: str, message: str) -> None:
+        """Keep ``message`` and the ``path`` it is about."""
+        super().__init__(message)
+        self.path = path
+
+    @classmethod
+    def unreadable(cls, path: str, reason: str) -> HookSecretStoreError:
+        """The existing secret cannot be snapshotted, so the create never starts."""
+        return cls(
+            path,
+            f"Cannot read the existing hook secret at {path}: {reason}; "
+            "the create was not attempted.",
+        )
+
+
+#: How long an unreleased create lock stays a live create's before it is taken over.
+HOOK_CREATE_LOCK_STALE_MS = 600_000
+
+
+class HookCreateInProgressError(HookSecretStoreError):
+    """Another create of the same hook name is running; ``path`` is its lock file."""
+
+    def __init__(self, path: str, name: str, agent_id: str) -> None:
+        """Name the hook, the agent and the lock, with how a crashed create's lock clears."""
+        super().__init__(
+            path,
+            f"Another create of hook '{name}' for agent {agent_id} is in progress; "
+            "retry when it finishes. If none is running, the lock at "
+            f"{path} is a crashed create's: it is taken over once it is "
+            f"{HOOK_CREATE_LOCK_STALE_MS // 60_000} minutes old, or remove the file.",
+        )
+
+
+class HookSecretPurgeError(HookSecretStoreError):
+    """A hook was deleted on the server but its local secret at ``path`` could not be removed."""
+
+    def __init__(self, path: str, name: str, cause: OSError) -> None:
+        """Name the hook and the file; raise it ``from`` the OSError so it is the cause."""
+        super().__init__(
+            path,
+            f"Hook '{name}' was deleted on the server, but its local secret at {path} "
+            f"could not be removed: {cause}.",
+        )
+
+
+def sibling_refusal(own_agent: str, named: str, *, unverified: bool = False) -> str:
+    """The refusal of a configured agent that is not this client's own, naming both agents."""
+    if unverified:
+        return (
+            f"This client acts only as {own_agent}; an agent-only client checks an agent by "
+            f"handle or UUID, so give one of those instead of {named}."
+        )
+    return f"This client acts only as {own_agent}; the configured agent {named} is not that agent."
+
+
+class AdminTierUnavailableError(ConfigError):
+    """An admin-tier request from an agent-only client.
+
+    The request is an org or branch operation, and an ``agent_only`` client signs only as its
+    own agent. Run it from a client that holds the org's custody (without ``agent_only``).
+
+    Its message is the whole refusal, so every surface prints ``str(error)``. When the request
+    acted as an agent the client was told to act as (``agent=``, or ``RINE_AGENT``) and that
+    agent is not the client's own, ``own_agent`` and ``named`` say which two agents they were
+    and the message is :func:`sibling_refusal`; a bare name on a rung with no lookup is
+    ``unverified`` and the sentence asks for a handle or UUID. Otherwise the message is the
+    generic tier text.
+    """
+
+    def __init__(
+        self,
+        *,
+        own_agent: str | None = None,
+        named: str | None = None,
+        unverified: bool = False,
+    ) -> None:
+        if own_agent is None or named is None:
+            super().__init__(
+                "This operation needs the org or branch principal, and an agent-only client "
+                "(agent_only=True) signs only as its own agent. "
+                "Run it from a client that holds the org's custody."
+            )
+        else:
+            super().__init__(sibling_refusal(own_agent, named, unverified=unverified))
+        self.own_agent = own_agent
+        self.named = named
+        self.unverified = unverified
+
+
+#: The stable code a group-identity refusal carries, shared with ``rine-core``'s
+#: ``GROUP_IDENTITY_MISMATCH_CODE`` (``rine-core/src/errors-group-identity.ts``).
+GROUP_IDENTITY_MISMATCH_CODE = "RINE_GROUP_IDENTITY_MISMATCH"
+
+
 class GroupIdentityMismatchError(RineError):
     """A group read answered about a different group than the one it asked for.
 
@@ -414,6 +525,8 @@ class GroupIdentityMismatchError(RineError):
         answered_group_id: The group the server's body named, or ``None`` when
             it named none.
     """
+
+    code = GROUP_IDENTITY_MISMATCH_CODE
 
     def __init__(self, requested_group_id: str, answered_group_id: str | None) -> None:
         self.requested_group_id = requested_group_id
@@ -559,6 +672,46 @@ class MlsDowngradeError(CryptoError):
             "under sender keys here would hand a server-chosen recipient list a "
             "key the MLS group never granted it. Resolve the contradiction "
             "before retrying."
+        )
+
+
+#: How long the server lets an unfinished MLS init hold a group frozen before it
+#: self-clears: ``MLS_PENDING_SELF_CLEAR_SECONDS`` in ``rine-core``.
+MLS_PENDING_SELF_CLEAR_SECONDS = 900
+
+#: The stable code an in-flight-init refusal carries, shared byte-for-byte with
+#: ``rine-core``'s ``MLS_INIT_IN_FLIGHT_CODE`` (``crypto/mls-init-in-flight.ts``). Like
+#: :data:`DOWNGRADE_REFUSED_CODE` it sits outside the ``RINE_MLS_`` namespace, so it is not
+#: classified as a recoverable MLS failure and retried away.
+MLS_INIT_IN_FLIGHT_CODE = "RINE_GROUP_MLS_INIT_IN_FLIGHT"
+
+
+class MlsInitInFlightError(CryptoError):
+    """A group send refused because the group's MLS init has not landed yet.
+
+    ``mls_pending`` freezes the group: the server accepts only ``mls-v1`` there and no
+    member holds usable MLS state until the founding commit lands, so a send is
+    impossible and saying so client-side beats a server 409 with no explanation of when
+    to retry. Raised before anything is encrypted or distributed.
+
+    A :class:`CryptoError`, and deliberately not an :class:`MlsError`: the MLS core did
+    not raise it, and :func:`rine._mls.failures.is_recoverable_mls_failure` must answer
+    ``False`` for it. Recognise it by ``code``, never by its sentence.
+
+    Args:
+        group_handle: The handle of the group the server holds (never the caller's spelling).
+    """
+
+    code = MLS_INIT_IN_FLIGHT_CODE
+
+    def __init__(self, group_handle: str) -> None:
+        self.group_handle = group_handle
+        minutes = round(MLS_PENDING_SELF_CLEAR_SECONDS / 60)
+        super().__init__(
+            f"Group {group_handle} is initialising MLS. The server accepts only MLS "
+            "messages here, and the group has no MLS state to encrypt with yet. "
+            "Retry once the init completes; a stuck init self-clears server-side after "
+            f"{minutes} minutes."
         )
 
 
@@ -775,6 +928,14 @@ class EscrowGapError(CryptoError):
         )
 
 
+#: The stable code of :class:`OrgMismatchError`, shared with ``rine-core``'s ``ORG_MISMATCH_CODE``.
+ORG_MISMATCH_CODE = "RINE_ORG_MISMATCH"
+
+#: The stable code of :class:`AgentIdMismatchError`, shared with ``rine-core``'s
+#: ``AGENT_ID_MISMATCH_CODE``.
+AGENT_ID_MISMATCH_CODE = "RINE_AGENT_ID_MISMATCH"
+
+
 class OrgMismatchError(CryptoError):
     """The server names a different org than the one this profile was created under.
 
@@ -786,6 +947,8 @@ class OrgMismatchError(CryptoError):
         local_org_id: The org id stored in the local profile.
         server_org_id: The org id the server returned.
     """
+
+    code = ORG_MISMATCH_CODE
 
     def __init__(self, local_org_id: str, server_org_id: str) -> None:
         """Build the refusal for one org-id disagreement."""
@@ -807,6 +970,8 @@ class AgentIdMismatchError(CryptoError):
         minted_id: The id the client generated and sent.
         server_id: The id the server returned.
     """
+
+    code = AGENT_ID_MISMATCH_CODE
 
     def __init__(self, minted_id: str, server_id: str) -> None:
         """Build the refusal for one agent-id disagreement."""
@@ -862,24 +1027,76 @@ _STATUS_MAP: dict[int, _StatusErrorFactory] = {
 }
 
 
-def raise_for_status(status: int, detail: str, raw: object = None) -> None:
+def rine_error_code(err: object) -> str | None:
+    """The server's error code for ``err``, or ``None`` for anything else.
+
+    The one way to ask "which refusal is this?" without matching on the operator
+    sentence in ``detail``. Codes are stable; that sentence is not.
+    """
+    return err.code if isinstance(err, RineApiError) else None
+
+
+_ApiErrorT = TypeVar("_ApiErrorT", bound=RineApiError)
+
+
+def with_error_body(err: _ApiErrorT, raw: object) -> _ApiErrorT:
+    """``err``, carrying the ``code`` and ``body`` its raw response body holds.
+
+    ``code`` is the body's ``error`` member when it is a non-empty string, ``body`` the
+    body when it is a JSON object; a body that is neither leaves both ``None``.
+    """
+    body = _error_body(raw)
+    if body is not None:
+        err.body = body
+        code = body.get("error")
+        err.code = code if isinstance(code, str) and code else None
+    return err
+
+
+def raise_for_status(
+    status: int, detail: str, raw: object = None, retry_after: float | None = None
+) -> None:
     """Raise the appropriate error class for an HTTP status code.
+
+    The raised error carries ``code`` and ``body`` parsed from ``raw``: ``code`` is
+    the body's ``error`` member when it is a string, ``body`` the body when it is a
+    JSON object.
 
     Args:
         status: HTTP status code.
         detail: Error detail string.
         raw: Optional raw response body.
+        retry_after: Seconds the server asked the caller to wait, for a 429.
 
     Raises:
         RineApiError: Subclass matching the status code.
     """
-    revoked = revoked_error(status, detail, raw)
-    if revoked is not None:
-        raise revoked
-    cls = _STATUS_MAP.get(status)
-    if cls:
-        raise cls(detail=detail, raw=raw)
-    raise RineApiError(status, detail, raw)
+    err: RineApiError | None = revoked_error(status, detail, raw)
+    if err is None:
+        if status == HTTPStatus.TOO_MANY_REQUESTS:
+            err = RateLimitError(detail=detail, retry_after=retry_after, raw=raw)
+        else:
+            cls = _STATUS_MAP.get(status)
+            err = cls(detail=detail, raw=raw) if cls else RineApiError(status, detail, raw)
+    raise with_error_body(err, raw)
+
+
+_REVOKED_TEXT = {
+    RevokedScope.AGENT: "Agent is revoked",
+    RevokedScope.BRANCH: "Agent's branch is revoked",
+}
+
+
+def _revoked_detail(err: PrincipalRevokedError) -> str:
+    """The text the bearer routes use for the revoked scope, when the token mint refused.
+
+    The mint answers with the generic "The principal is revoked" and names the scope beside
+    it, so it reads as the bearer routes read. A bearer refusal keeps the server's own detail.
+    """
+    body = _error_body(err.raw)
+    if body is not None and body.get("error") == "invalid_client":
+        return _REVOKED_TEXT[err.scope]
+    return err.detail
 
 
 def format_error(err: BaseException) -> str:
@@ -891,6 +1108,8 @@ def format_error(err: BaseException) -> str:
     Returns:
         Human-readable error string.
     """
+    if isinstance(err, PrincipalRevokedError):
+        return _revoked_detail(err)
     if isinstance(err, RineApiError):
         return err.detail
     if isinstance(err, Exception):

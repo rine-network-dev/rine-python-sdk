@@ -89,7 +89,7 @@ def establish_mls_membership(client: Any, group_id: str, agent: str | None) -> M
         MlsWelcomeRefusedError: As :func:`establish_mls_state`.
     """
     agent_id = client._resolve_agent_id(agent)
-    return establish_mls_state(client._http, client._config_dir, agent_id, group_id)
+    return establish_mls_state(client._http, client._config_dir.path, agent_id, group_id)
 
 
 def join_mls_state(client: Any, group_id: str, agent: str | None) -> None:
@@ -124,7 +124,7 @@ async def join_mls_state_async(client: Any, group_id: str, agent: str | None) ->
         agent_id = await client._resolve_agent_id(agent)
         await with_sync_http(
             client,
-            lambda http: establish_mls_state(http, client._config_dir, agent_id, group_id),
+            lambda http: establish_mls_state(http, client._config_dir.path, agent_id, group_id),
         )
     except MlsWelcomeRefusedError:
         raise

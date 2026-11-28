@@ -6,6 +6,7 @@ import httpx
 import pytest
 import respx
 
+from rine._config_dir import resolve_config_dir
 from rine._owner import resolve_owner_dir
 from rine.errors import SpiffeVerificationError, ValidationError
 from rine.testing import write_owner
@@ -57,7 +58,7 @@ class TestVerifyIdentitySync:
             return_value=httpx.Response(200, json=_VERIFY_RESPONSE)
         )
 
-        result = sync_client.verify_identity(AGENT_ID, svid=_SVID)
+        result = sync_client.admin.verify_identity(AGENT_ID, svid=_SVID)
 
         assert isinstance(result, VerifyIdentityResult)
         assert result.trust_tier == 2
@@ -78,7 +79,7 @@ class TestVerifyIdentitySync:
         )
 
         with pytest.raises(ValidationError) as exc:
-            sync_client.verify_identity(AGENT_ID, svid=_SVID)
+            sync_client.admin.verify_identity(AGENT_ID, svid=_SVID)
         assert exc.value.status == 422
 
     @respx.mock
@@ -91,7 +92,7 @@ class TestVerifyIdentitySync:
         )
 
         with pytest.raises(ValidationError, match="challenge already used"):
-            sync_client.verify_identity(AGENT_ID, svid=_SVID)
+            sync_client.admin.verify_identity(AGENT_ID, svid=_SVID)
 
     @respx.mock
     def test_no_svid_no_endpoint_raises_spiffe_error(self, sync_client):
@@ -101,7 +102,7 @@ class TestVerifyIdentitySync:
         # before it would be posted, so reaching it would be an unmatched request.
 
         with pytest.raises(SpiffeVerificationError) as exc:
-            sync_client.verify_identity(AGENT_ID)
+            sync_client.admin.verify_identity(AGENT_ID)
 
         assert exc.value.reason == "no-svid"
         assert not challenge.called  # fail fast: no challenge minted when no SVID is obtainable
@@ -113,9 +114,24 @@ class TestVerifyIdentitySync:
         _mock_challenge()
 
         with pytest.raises(SpiffeVerificationError) as exc:
-            sync_client.verify_identity(AGENT_ID)
+            sync_client.admin.verify_identity(AGENT_ID)
 
         assert exc.value.reason == "autofetch-unavailable"
+
+    @respx.mock
+    def test_socket_present_no_svid_sends_the_log_callback_the_socket_line(
+        self, sync_client, monkeypatch
+    ):
+        monkeypatch.setenv("SPIFFE_ENDPOINT_SOCKET", "unix:///tmp/agent.sock")
+        challenge = _mock_challenge()
+        lines: list[str] = []
+
+        with pytest.raises(SpiffeVerificationError):
+            sync_client.admin.verify_identity(AGENT_ID, log=lines.append)
+
+        assert len(lines) == 1
+        assert "unix:///tmp/agent.sock" in lines[0]
+        assert not challenge.called
 
 
 class TestVerifyIdentityAsync:
@@ -127,7 +143,7 @@ class TestVerifyIdentityAsync:
             return_value=httpx.Response(200, json=_VERIFY_RESPONSE)
         )
 
-        result = await async_client.verify_identity(AGENT_ID, svid=_SVID)
+        result = await async_client.admin.verify_identity(AGENT_ID, svid=_SVID)
 
         assert isinstance(result, VerifyIdentityResult)
         assert result.trust_tier == 2
@@ -140,15 +156,29 @@ class TestVerifyIdentityAsync:
         _mock_challenge()
 
         with pytest.raises(SpiffeVerificationError) as exc:
-            await async_client.verify_identity(AGENT_ID)
+            await async_client.admin.verify_identity(AGENT_ID)
         assert exc.value.reason == "no-svid"
+        await async_client.close()
+
+    @respx.mock
+    async def test_socket_present_no_svid_sends_the_log_callback_the_socket_line(
+        self, async_client, monkeypatch
+    ):
+        monkeypatch.setenv("SPIFFE_ENDPOINT_SOCKET", "unix:///tmp/agent.sock")
+        lines: list[str] = []
+
+        with pytest.raises(SpiffeVerificationError):
+            await async_client.admin.verify_identity(AGENT_ID, log=lines.append)
+
+        assert len(lines) == 1
+        assert "unix:///tmp/agent.sock" in lines[0]
         await async_client.close()
 
 
 class TestCreateAgentAutoVerifyHook:
     @pytest.fixture(autouse=True)
     def _owner(self):
-        write_owner(resolve_owner_dir())
+        write_owner(resolve_owner_dir(resolve_config_dir()))
 
     @respx.mock
     def test_create_agent_with_svid_runs_verify_and_attaches_identity(self, sync_client):
@@ -159,7 +189,7 @@ class TestCreateAgentAutoVerifyHook:
             return_value=httpx.Response(200, json=_VERIFY_RESPONSE)
         )
 
-        agent = sync_client.create_agent("test-agent", svid=_SVID)
+        agent = sync_client.admin.create_agent("test-agent", svid=_SVID)
 
         assert agent.identity is not None
         assert agent.identity.trust_tier == 2
@@ -175,7 +205,7 @@ class TestCreateAgentAutoVerifyHook:
             return_value=httpx.Response(422, json={"detail": "bad svid"})
         )
 
-        agent = sync_client.create_agent("test-agent", svid=_SVID)
+        agent = sync_client.admin.create_agent("test-agent", svid=_SVID)
 
         assert agent.id is not None  # creation succeeded
         assert agent.identity is None
@@ -189,7 +219,7 @@ class TestCreateAgentAutoVerifyHook:
         # No challenge route is registered: were verification to run, the
         # challenge POST would be unmatched and fail the test.
 
-        agent = sync_client.create_agent("test-agent")
+        agent = sync_client.admin.create_agent("test-agent")
 
         assert agent.identity is None
         assert agent.identity_error is None

@@ -16,7 +16,7 @@ import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, NamedTuple
 
-from rine._config import UPGRADE_DETAIL, _ensure_dir, _write_atomic, keys_dir
+from rine._config import _ensure_dir, _write_atomic, keys_dir
 from rine._crypto import _mlkem
 from rine._crypto.derive import UUID_RE, ed25519_public_key, x25519_public_key
 from rine._crypto.pq_keys import (
@@ -25,6 +25,7 @@ from rine._crypto.pq_keys import (
     pq_signing_public_key_to_jwk,
     save_pq_key,
 )
+from rine._crypto.upgrade_detail import UPGRADE_DETAIL
 from rine._utils import from_base64url, to_base64url
 from rine.errors import CryptoError
 

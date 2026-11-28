@@ -1,0 +1,14 @@
+{
+  "body": {
+    "active": true,
+    "agent_id": "00000000-0000-0000-0000-000000000000",
+    "control_ws_url": "wss://funnel.rine.network/_funnel/v1",
+    "created_at": "2020-01-01T00:00:00Z",
+    "hook_name": "github",
+    "hostname": "github--0d1m6gt38d9m6rt38d1m6gt38d.edge.rine.network",
+    "termination": "shared_edge"
+  },
+  "endpoint": "POST /agents/{agent_id}/funnel/hooks",
+  "scenario": "Tier 1 hook, the tier defaulted (HookCreated)",
+  "status": 201
+}

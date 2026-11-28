@@ -12,7 +12,9 @@ import os
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
-from rine._config import PROFILES_FILE, _write_atomic, refuse_retired_sign_in
+from rine._config import _write_atomic
+from rine._config_dir import refuse_retired_sign_in
+from rine._config_location import PROFILES_FILE
 from rine._file_lock import FileLockTiming, file_lock
 from rine.errors import ConfigError
 
@@ -45,7 +47,7 @@ def load_profiles(config_dir: str) -> dict[str, Profile]:
     try:
         with open(path) as f:
             data: Any = json.load(f)
-    except (FileNotFoundError, json.JSONDecodeError):
+    except (FileNotFoundError, json.JSONDecodeError, RecursionError):
         return {}
     except PermissionError:
         raise ConfigError(
@@ -102,3 +104,11 @@ def add_profile_if_absent(config_dir: str, profile: str, entry: Profile) -> bool
         profiles[profile] = entry
         _write_profiles(path, profiles)
     return True
+
+
+def remove_profile(config_dir: str, profile: str) -> None:
+    """Drop the entry named ``profile``, under the dir's profiles lock; absent is fine."""
+    with _profiles_lock(config_dir) as path:
+        profiles = load_profiles(config_dir)
+        if profiles.pop(profile, None) is not None:
+            _write_profiles(path, profiles)

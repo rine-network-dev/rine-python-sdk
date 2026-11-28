@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import threading
 from dataclasses import dataclass
+from pathlib import Path
 
 import pytest
 
@@ -24,6 +26,17 @@ def recipient_view(keys: AgentKeys, agent_id: str) -> VerifiedAgentKeys:
     what production seals to. ``keys`` must be the agent's own derived keys.
     """
     return WORLD.verified(agent_id, keys.key_gen)
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch) -> Path:
+    """A symlink-free HOME with no config-dir env override in play."""
+    home = Path(os.path.realpath(tmp_path)) / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("RINE_CONFIG_DIR", raising=False)
+    monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
+    return home
 
 
 @pytest.fixture
@@ -201,6 +214,38 @@ def foreign_config_dir(tmp_path):
 def tmp_config_dir(tmp_path):
     """Provide a temporary config directory."""
     return str(tmp_path)
+
+
+@pytest.fixture
+def mock_agent_token():
+    """Answer the token mint of ``https://rine.network`` for a test run under ``@respx.mock``."""
+    import httpx
+    import respx
+
+    respx.post("https://rine.network/oauth/token").mock(
+        return_value=httpx.Response(200, json={"access_token": "test-token", "expires_in": 900})
+    )
+
+
+class ApiCaller:
+    """One client under test, called the same way whether it is sync or async."""
+
+    def __init__(self, client) -> None:
+        """Wrap the client to call."""
+        self.client = client
+
+    async def call(self, resource: str, method: str, *args, **kwargs):
+        """Call ``client.<resource>.<method>`` and await it if it is a coroutine."""
+        import inspect
+
+        result = getattr(getattr(self.client, resource), method)(*args, **kwargs)
+        return await result if inspect.isawaitable(result) else result
+
+
+@pytest.fixture(params=["sync", "async"])
+def api(request, sync_client, async_client):
+    """Run a test once against the sync client and once against the async one."""
+    return ApiCaller(sync_client if request.param == "sync" else async_client)
 
 
 @pytest.fixture

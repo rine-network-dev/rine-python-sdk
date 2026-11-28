@@ -99,7 +99,7 @@ def resume_admission(
     group = GroupRead.model_validate(client._http.get(f"/groups/{group_id}", extra_headers=extra))
     _refuse_sender_key_group(group)
     acting = client._resolve_agent_id(agent)
-    return _resume(client._http, client._config_dir, acting, group, reclaim)
+    return _resume(client._http, client._config_dir.path, acting, group, reclaim)
 
 
 async def resume_admission_async(
@@ -116,7 +116,7 @@ async def resume_admission_async(
     _refuse_sender_key_group(group)
     acting = await client._resolve_agent_id(agent)
     return await with_sync_http(
-        client, lambda http: _resume(http, client._config_dir, acting, group, reclaim)
+        client, lambda http: _resume(http, client._config_dir.path, acting, group, reclaim)
     )
 
 

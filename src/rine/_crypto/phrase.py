@@ -29,19 +29,33 @@ _WORDS = frozenset(WORDLIST)
 
 
 class PhraseError(CryptoError):
-    """A recovery phrase could not be read or written."""
+    """A recovery phrase could not be read or written.
+
+    Attributes:
+        fault: Which refusal it is, as the TypeScript SDK's ``PhraseError.fault``
+            names it: ``"bad_length"`` (a root that is not 32 bytes),
+            ``"word_count"``, ``"unknown_word"`` or ``"bad_checksum"``.
+    """
+
+    fault: str = "bad_length"
 
 
 class WrongWordCountError(PhraseError):
     """A phrase did not have exactly :data:`WORD_COUNT` words."""
 
+    fault = "word_count"
+
 
 class UnknownWordError(PhraseError):
     """A phrase carried a word that is not in the BIP39 English wordlist."""
 
+    fault = "unknown_word"
+
 
 class BadChecksumError(PhraseError):
     """A phrase's words are all known but its BIP39 checksum does not match."""
+
+    fault = "bad_checksum"
 
 
 def phrase_from_entropy(root: bytes) -> str:

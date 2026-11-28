@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from rine import OperatorPin, OperatorVerdict, classify_operator_row
+from rine import OperatorPin, OperatorVerdict, classify_operator_row, parse_operator_statement
 from rine.testing import WORLD
 from tests.operator_world import (
     NOW_MS,
@@ -228,3 +228,8 @@ class TestLedger:
         classify_operator_row(w.context(now=lambda: NOW_MS + three_days_ms), later)
         entries = json.loads(self.ledger_file(w).read_text())["entries"]
         assert "n-prune" not in entries
+
+
+def test_parse_operator_statement_when_a_body_nests_past_the_parser_limit_then_none() -> None:
+    """A RecursionError in the parser would stall the caller's poll loop."""
+    assert parse_operator_statement("[" * 100_000 + "]" * 100_000) is None

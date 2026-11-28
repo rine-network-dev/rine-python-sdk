@@ -82,7 +82,7 @@ async def async_post_with_escrow_retry(
     await with_sync_http(
         client,
         lambda http: upload_pending_escrow(
-            MlsActor(client=http, config_dir=client._config_dir, agent_id=agent_id), group_id
+            MlsActor(client=http, config_dir=client._config_dir.path, agent_id=agent_id), group_id
         ),
     )
     return await post()

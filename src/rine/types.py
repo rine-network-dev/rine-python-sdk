@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator, Mapping
 from datetime import datetime
 from enum import StrEnum
-from typing import Any, Generic, Literal, TypeVar
+from typing import Annotated, Any, Generic, Literal, TypeVar
 from uuid import UUID
 
 from pydantic import BaseModel, Field, PrivateAttr
@@ -335,6 +335,12 @@ class ThreadEntry(BaseModel):
     type: str
     created_at: datetime
     a2a_cleartext: bool = False
+    catch_up: GroupCatchUp | None = None
+    """What opening this turn did to a closed group's local MLS state, as
+    :attr:`DecryptedMessage.catch_up` reports it on the read path. It rides on the
+    turn whose read ran the sync — at most one per transcript, since the sync is
+    rate-floored — and that turn may be one a renderer hides, so read it across
+    ALL entries. ``None`` means no sync ran, never that the agent is current."""
 
 
 class ConversationRead(BaseModel):
@@ -730,7 +736,50 @@ class WebhookRead(BaseModel):
 class WebhookCreated(WebhookRead):
     """Webhook creation response — includes one-time secret."""
 
-    secret: str
+    secret: str = Field(repr=False, exclude=True)
+
+
+# --- Funnel ---
+
+
+class FunnelTier(StrEnum):
+    """Which side terminates a funnel hook's TLS: the relay (``zero_trust``) or the broker."""
+
+    ZERO_TRUST = "zero_trust"
+    SHARED_EDGE = "shared_edge"
+
+
+class HookRead(BaseModel):
+    """A funnel hook as the server lists it. It never carries the hook's secret.
+
+    ``termination`` is a :class:`FunnelTier` for a tier this SDK knows, else the server's string,
+    so a tier added later does not fail every ``list()``.
+    """
+
+    hook_name: str
+    hostname: str
+    active: bool
+    created_at: datetime
+    control_ws_url: str
+    termination: Annotated[FunnelTier | str, Field(union_mode="left_to_right")]
+
+
+class HookCreated(HookRead):
+    """The server's record of a newly allocated funnel hook."""
+
+    agent_id: UUID
+
+
+class HookCreateResult(BaseModel):
+    """A new funnel hook with its local secret, which is shown here and nowhere else.
+
+    The secret is left out of ``repr`` and ``model_dump``, so a logged or serialised result
+    never carries it; read ``.secret``.
+    """
+
+    created: HookCreated
+    secret: str = Field(repr=False, exclude=True)
+    stored_at: str
 
 
 class WebhookJobRead(BaseModel):

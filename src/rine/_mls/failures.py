@@ -35,6 +35,8 @@ from rine.errors import GroupEvictedError, MlsError, NoMlsGroupStateError
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
+    from rine._mls.sync import MlsSyncResult
+
 #: Failures of THIS process, never of the artifact it was handed. A commit is
 #: not at fault because our own disk was unwritable.
 _LOCAL_FAILURES = (MlsStoreError, MlsPanicError, MlsPoisonedError)
@@ -125,6 +127,33 @@ _P = ParamSpec("_P")
 _T = TypeVar("_T")
 
 
+@contextmanager
+def carrying_recovery_sync(recovered: MlsSyncResult | None) -> Iterator[None]:
+    """Keep what a read's recovery sync did on a failure the retry then raises.
+
+    The recovery sync is the one most likely to have applied a backlog or evicted
+    this agent, and it ran before the retry that failed. The failure is
+    re-raised unchanged with the result attached; :func:`recovery_sync_of`
+    reads it back through any translation that chains it. The TypeScript twin is
+    ``withRecoverySync`` in ``rine-core``.
+    """
+    try:
+        yield
+    except Exception as err:
+        err.__dict__["recovery_sync"] = recovered
+        raise
+
+
+def recovery_sync_of(err: BaseException | None) -> MlsSyncResult | None:
+    """The recovery sync a failed read carried, looking through chained causes."""
+    while err is not None:
+        recovered: MlsSyncResult | None = err.__dict__.get("recovery_sync")
+        if recovered is not None:
+            return recovered
+        err = err.__cause__
+    return None
+
+
 def mls_boundary(fn: Callable[_P, _T]) -> Callable[_P, _T]:
     """Normalise every core failure escaping ``fn`` into an SDK error.
 
@@ -145,9 +174,11 @@ def mls_boundary(fn: Callable[_P, _T]) -> Callable[_P, _T]:
 
 __all__ = [
     "EPOCH_CONFLICT",
+    "carrying_recovery_sync",
     "group_failures",
     "is_epoch_conflict",
     "is_recoverable_mls_failure",
     "is_unprocessable_commit",
     "mls_boundary",
+    "recovery_sync_of",
 ]

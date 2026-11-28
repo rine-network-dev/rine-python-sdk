@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from rine._acting_roster import own_roster_answers
 from rine._actor import (
     AGENT_HEADER,
     ActorOrigin,
@@ -15,7 +16,8 @@ from rine._actor import (
     actor_from_env,
     normalize_actor,
 )
-from rine._config import resolve_api_url, resolve_config_dir
+from rine._config import resolve_api_url
+from rine._config_dir import resolve_config_dir
 from rine._constants import (
     DECRYPT_MEMO_MAX_ENTRIES,
     DEFAULT_MAX_RETRIES,
@@ -25,8 +27,8 @@ from rine._constants import (
     NotGiven,
 )
 from rine._crypto._decrypt_memo import DecryptMemo
-from rine._custody import resolve_auth
 from rine._logging import logger
+from rine._mls.failures import recovery_sync_of
 from rine._owner import effective_owner_dir
 from rine._principal import PrincipalKind
 from rine._profiles import DEFAULT_PROFILE, get_profile
@@ -44,7 +46,9 @@ from rine.mls_read_words import mls_read_refusal, sdk_sync_remedy
 from rine.types import CursorPage, GroupSummary
 
 if TYPE_CHECKING:
-    from rine._crypto.message import DecryptResult
+    from rine._config_location import ConfigDir
+    from rine._http import AsyncHttpClient, SyncHttpClient
+    from rine._mls.sync import MlsSyncResult
     from rine.sender_key_words import SenderKeyRefusal
     from rine.types import DecryptedMessage, GroupCatchUp, MessageRead
 
@@ -71,6 +75,8 @@ class BaseRineClient:
             turn this client into the org. Excludes ``owner_dir``.
     """
 
+    _http: SyncHttpClient | AsyncHttpClient
+
     def __init__(
         self,
         *,
@@ -83,9 +89,8 @@ class BaseRineClient:
         profile: str | None = None,
         agent_only: bool = False,
     ) -> None:
-        self._config_dir = config_dir or resolve_config_dir()
-        self._agent_only = agent_only
-        self._owner_dir = effective_owner_dir(owner_dir, agent_only)
+        self._config_dir = resolve_config_dir(config_dir)
+        self._owner_dir = effective_owner_dir(owner_dir, agent_only, self._config_dir)
         self._profile = profile
         self._api_url = api_url or resolve_api_url()
         # Rungs 2 and 3 of the ladder, settled once, here: the constructor's
@@ -114,6 +119,7 @@ class BaseRineClient:
         self._timeout = timeout
         self._max_retries = max_retries
         self._agents_cache: list[dict[str, Any]] | None = None
+        self._own_roster: list[dict[str, Any]] | None = None
         # The whole verdict, not just the id: a one-agent org that was handed a
         # value naming nobody resolves to its sole agent and carries a warning,
         # and memoising the id alone would drop that warning after the first
@@ -131,7 +137,7 @@ class BaseRineClient:
         Raises:
             ConfigError: No agent was created through this profile yet.
         """
-        entry = get_profile(self._config_dir, self._profile or DEFAULT_PROFILE)
+        entry = get_profile(self._config_dir.path, self._profile or DEFAULT_PROFILE)
         poll_url = entry.get("poll_url") if entry else None
         if not poll_url:
             raise ConfigError("No poll URL. Create an agent first.")
@@ -140,31 +146,57 @@ class BaseRineClient:
     def _local_org_id(self) -> str | None:
         """The org id of the identity this client acts as, when it holds one.
 
-        Read from the resolved auth, which prefers the owner directory's profile, so a
-        recovered or org-principal client compares the server's answer with the
-        org its own credentials name.
+        Read from the principal the dir acts as day to day (its agent, else the org), so a
+        client that holds an agent never loads ``root.key`` to compare the server's
+        answer with the org its own credentials name.
         """
-        found = resolve_auth(self._config_dir, self._owner_dir, self._profile)
+        found = self._http.identity()
         return found.org_id if found is not None else None
 
-    def _escrow_sweep_agent(self) -> str | None:
-        """The one agent a start-up escrow sweep may act for, or ``None`` for every local agent.
+    def _signing_agent(self) -> str | None:
+        """The id of the agent this dir's day-to-day identity is, or ``None`` when it is not one.
 
-        An agent principal acts as itself and no other. An unresolvable identity
-        gives ``None`` too: every request of such a client fails the same way, so
-        the sweep it starts fails before it records anything.
+        The org and a branch give ``None``, and so does an identity that does not resolve:
+        every request of such a client fails the same way.
         """
         try:
-            found = resolve_auth(self._config_dir, self._owner_dir, self._profile)
+            found = self._http.identity()
         except ConfigError:
             return None
         if found is None or found.signer.principal.kind is not PrincipalKind.AGENT:
             return None
         return found.signer.principal.ident
 
+    def _escrow_sweep_agent(self) -> str | None:
+        """The one agent a start-up escrow sweep may act for, or ``None`` for every local agent.
+
+        An agent principal acts as itself and no other, so an unresolvable identity gives
+        ``None`` too: the sweep it starts fails before it records anything.
+        """
+        return self._signing_agent()
+
+    def _own_roster_answers(self, roster: list[dict[str, Any]], named: str | None) -> bool:
+        """Whether the agent-tier ``GET /agents`` already answers the actor ladder."""
+        return own_roster_answers(
+            roster,
+            named,
+            signs_as_agent=self._signing_agent() is not None,
+            agent_only=self._agent_only,
+            config_dir=self._config_dir.path,
+        )
+
     @property
-    def config_dir(self) -> str:
-        """Config directory path."""
+    def _agent_only(self) -> bool:
+        """Whether this client never reads the org root: it has no owner dir to read it from."""
+        return self._owner_dir is None
+
+    @property
+    def config_dir(self) -> ConfigDir:
+        """The resolved config dir: read and write under ``.path``, show ``.shown``.
+
+        For a bound project ``.path`` is the store entry the project's ``.rine`` link named when
+        the client resolved it, so a link swapped later is not followed; ``.shown`` is the link.
+        """
         return self._config_dir
 
     @property
@@ -340,26 +372,21 @@ class BaseRineClient:
         )
 
     @staticmethod
-    def _reported_catch_up(result: DecryptResult) -> GroupCatchUp | None:
-        """What this read did to the group's MLS state, in the public shape.
+    def _reported_catch_up(sync: MlsSyncResult | None) -> GroupCatchUp | None:
+        """What a read's sync did to the group's MLS state, in the public shape.
 
-        The internal :class:`~rine._mls.sync.MlsSyncResult` is under ``_mls`` and
-        stays there; a caller reading an inbox gets a declared public type or
-        nothing. ``None`` all the way through means no sync ran — a 1:1 message,
-        an open group, a repeat read served from the memo, or a catch-up the
-        one-minute floor swallowed or that failed. A current member with nothing
-        to apply DID run one and reports it, with ``processed`` at zero: the
+        The internal :class:`~rine._mls.sync.MlsSyncResult` stays under ``_mls``;
+        a caller gets a declared public type or nothing. ``None`` means no sync
+        ran — a 1:1 message, an open group, a repeat read served from the memo, a
+        catch-up the one-minute floor swallowed, or one that failed. A current
+        member with nothing to apply DID run one and reports ``processed`` zero:
         absence says nothing was done, never that this agent is current.
         """
         from rine.types import GroupCatchUp as _GroupCatchUp
 
-        if result.catch_up is None:
+        if sync is None:
             return None
-        return _GroupCatchUp(
-            processed=result.catch_up.processed,
-            epoch=result.catch_up.epoch,
-            evicted=result.catch_up.evicted,
-        )
+        return _GroupCatchUp(processed=sync.processed, epoch=sync.epoch, evicted=sync.evicted)
 
     @staticmethod
     def _apply_decrypt_failure(
@@ -431,6 +458,8 @@ class BaseRineClient:
             msg.verification_status = "sender-mismatch"
         elif isinstance(error, SignatureVerificationError):
             msg.verification_status = "invalid"
+        # What the recovery sync before a failed retry did still happened.
+        msg.catch_up = BaseRineClient._reported_catch_up(recovery_sync_of(error))
         logger.debug("Decrypt failed for %s", msg.id, exc_info=error)
         return msg
 

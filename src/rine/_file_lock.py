@@ -6,15 +6,18 @@ for staleness by the other. The lock is created content-atomically
 **rename-steal**: ``rename`` has exactly one winner, so two processes that both
 judge a lock stale cannot both take it. Never held across network I/O.
 
-The body is ``{"pid": <int>, "acquired_at": <ms>, "token": <hex>}`` plus a newline, mode
-0600. The token is the acquire's own, so a release removes the lock only while it is still
-the holder's.
+The body is ``{"pid": <int>, "host": <name>, "acquired_at": <ms>, "token": <hex>}`` plus a
+newline, mode 0600. The token is the acquire's own, so a release removes the lock only while it
+is still the holder's. A lock stamped with this host whose pid no longer exists is a crashed
+holder's and is stale at once, however young; a lock from another host (or one with no ``host``,
+written before the field existed) can only age out, because a pid means nothing off its host.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import socket
 import time
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
@@ -54,15 +57,35 @@ def _now_ms() -> int:
     return int(time.time() * 1000)
 
 
+def _holder_is_gone(held: object) -> bool:
+    """True when ``held`` was written on this host by a process that no longer exists."""
+    if not isinstance(held, dict) or held.get("host") != socket.gethostname():
+        return False
+    pid = held.get("pid")
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except OSError:
+        return False  # EPERM: it exists, owned by someone else
+    return False
+
+
 def _lock_state(path: str, now_ms: int, stale_ms: int) -> _LockState:
     try:
         with open(path) as f:
             raw = f.read()
         # An empty lock is a holder between its in-place create and its write, so
         # its age is the file's own.
-        acquired_at = (
-            os.stat(path).st_mtime * 1000 if raw == "" else int(json.loads(raw)["acquired_at"])
-        )
+        if raw == "":
+            acquired_at = os.stat(path).st_mtime * 1000
+        else:
+            held = json.loads(raw)
+            if _holder_is_gone(held):
+                return _LockState.STALE
+            acquired_at = int(held["acquired_at"])
     except FileNotFoundError:
         return _LockState.MISSING
     except (OSError, ValueError, KeyError, TypeError):
@@ -74,7 +97,12 @@ def _lock_state(path: str, now_ms: int, stale_ms: int) -> _LockState:
 
 def _try_create(path: str, now_ms: int, token: str) -> bool:
     """Create the lock with its body already present; ``False`` if someone holds it."""
-    body = {"pid": os.getpid(), "acquired_at": now_ms, "token": token}
+    body = {
+        "pid": os.getpid(),
+        "host": socket.gethostname(),
+        "acquired_at": now_ms,
+        "token": token,
+    }
     encoded = (json.dumps(body, separators=(",", ":")) + "\n").encode("utf-8")
     return create_atomic_exclusive(path, encoded)
 

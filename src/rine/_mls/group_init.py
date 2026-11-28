@@ -133,7 +133,11 @@ def found_mls_state(
     try:
         agent_id = client._resolve_agent_id(agent)
         admission = init_mls_group(
-            client._http, client._config_dir, agent_id, str(group.id), {AGENT_HEADER: agent_id}
+            client._http,
+            client._config_dir.path,
+            agent_id,
+            str(group.id),
+            {AGENT_HEADER: agent_id},
         )
     except Exception as exc:
         return _report_init_failure(group, exc)
@@ -157,7 +161,7 @@ async def found_mls_state_async(
         admission = await with_sync_http(
             client,
             lambda http: init_mls_group(
-                http, client._config_dir, agent_id, str(group.id), {AGENT_HEADER: agent_id}
+                http, client._config_dir.path, agent_id, str(group.id), {AGENT_HEADER: agent_id}
             ),
         )
     except Exception as exc:

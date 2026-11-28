@@ -15,6 +15,7 @@ import pytest
 import respx
 
 from rine._config import mls_store_dir
+from rine._config_dir import resolve_config_dir
 from rine._mls import (
     DEFAULT_CIPHER_SUITE,
     KEY_PACKAGE_TARGET,
@@ -479,14 +480,14 @@ class TestAgentCreation:
     @respx.mock
     def test_a_new_agent_is_addable_to_groups_from_birth(self, sync_client):
         """Without a published pool the first invite fails 409 "No key packages"."""
-        write_owner(resolve_owner_dir())
+        write_owner(resolve_owner_dir(resolve_config_dir()))
         _mock_token()
         created = respx.post(f"{API}/agents").mock(side_effect=echo_created_agent)
         route = respx.post(url__regex=rf"{API}/agents/[0-9a-f-]{{36}}/mls/key-packages").mock(
             return_value=httpx.Response(201, json={"stored": KEY_PACKAGE_TARGET})
         )
 
-        sync_client.create_agent("fresh")
+        sync_client.admin.create_agent("fresh")
 
         new_agent_id = json.loads(created.calls.last.request.content)["id"]
         assert route.calls.last.request.url.path == f"/agents/{new_agent_id}/mls/key-packages"

@@ -23,6 +23,7 @@ import os
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from rine._identity_file import read_identity_file
 from rine.errors import ConfigError, ReplyAttributionError
 
 #: The wire header naming which of an org's agents a request acts as.
@@ -149,6 +150,28 @@ def actor_label(agent: dict[str, Any]) -> str:
     inline — :func:`ignored_actor_warning` — cannot grow a second column set.
     """
     return f"{agent.get('name') or '?'} ({agent.get('handle') or agent.get('id') or '?'})"
+
+
+@dataclass(frozen=True, slots=True)
+class LocalAgent:
+    """The config dir's own agent: its id, and the handle its ``identity.json`` records."""
+
+    agent_id: str
+    handle: str | None = None
+
+    @property
+    def label(self) -> str:
+        """The own agent as a sibling refusal names it: its handle, else its id.
+
+        One rule for both raise sites and the TypeScript twin, so a runtime names itself one way.
+        """
+        return self.handle or self.agent_id
+
+
+def local_agent(config_dir: str, agent_id: str) -> LocalAgent:
+    """The dir's own agent ``agent_id``, with the handle its ``identity.json`` records."""
+    identity = read_identity_file(config_dir)
+    return LocalAgent(agent_id, identity.handle if identity else None)
 
 
 def format_actor_list(agents: list[dict[str, Any]]) -> str:

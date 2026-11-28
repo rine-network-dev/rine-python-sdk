@@ -8,12 +8,17 @@ code, because :mod:`rine.format` must stay importable where the wheel is not.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from rine._seat_update import (
     SeatDeferReason,
     SeatFailReason,
     SeatUpdate,
     SeatUpdateStatus,
 )
+
+if TYPE_CHECKING:
+    from rine.types import GroupCatchUp
 
 RECOVERY_EVICTED = (
     "This agent was removed from the group by a commit it just replayed: messages that "
@@ -70,4 +75,27 @@ def seat_update_line(seat: SeatUpdate | None) -> str:
     return ""
 
 
-__all__ = ["RECOVERY_EVICTED", "seat_update_line"]
+def catch_up_note(catch_up: GroupCatchUp | None) -> str | None:
+    """The one sentence a read prints about the catch-up it ran, or ``None``.
+
+    A read of a closed group applies the commits the agent had missed before it
+    opens anything. An eviction has its own sentence (:data:`RECOVERY_EVICTED`);
+    commits applied without one get a line saying how many and where that left
+    the agent's view, so a repaired stale epoch is never silent. A sync that
+    applied nothing, or no sync, is a current view and says nothing.
+
+    Twin of ``catchUpNote`` in ``rine-core/src/mls-seat-sentences.ts``, byte for byte.
+    """
+    if catch_up is None:
+        return None
+    if catch_up.evicted:
+        return RECOVERY_EVICTED
+    if catch_up.processed <= 0:
+        return None
+    return (
+        f"Caught up on {catch_up.processed} missed group commit(s); "
+        f"this view is now at epoch {catch_up.epoch}."
+    )
+
+
+__all__ = ["RECOVERY_EVICTED", "catch_up_note", "seat_update_line"]

@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any, NoReturn
 
 from rine._actor import (
     ActorOrigin,
+    LocalAgent,
     ResolvedActor,
     actor_refusal,
     ambiguous_actor_refusal,
@@ -317,7 +318,7 @@ def _match_handle(agents: list[dict[str, Any]], handle: str) -> str | None:
     return None
 
 
-def _find_in_agents(agents: list[dict[str, Any]], target: str) -> str | None:
+def find_in_agents(agents: list[dict[str, Any]], target: str) -> str | None:
     """The agent a caller's actor value names, or ``None`` when it names nobody.
 
     🔴 The verdict, without the refusal. :func:`resolve_agent` has to know that
@@ -332,12 +333,27 @@ def _find_in_agents(agents: list[dict[str, Any]], target: str) -> str | None:
     return _match_bare_name(agents, target)
 
 
+def names_local_agent(local: LocalAgent, named: str) -> bool:
+    """Whether ``named`` is the dir's own agent: its id in any case, or its ``@`` handle.
+
+    The one rule the signing tier uses to decide an actor is the agent it holds. The
+    TypeScript twin is ``namesLocalAgent``.
+    """
+    if named.casefold() == local.agent_id.casefold():
+        return True
+    return (
+        local.handle is not None
+        and "@" in named
+        and normalize_handle(named).casefold() == normalize_handle(local.handle).casefold()
+    )
+
+
 def _refuse_unresolved_actor(agents: list[dict[str, Any]], target: str) -> NoReturn:
     """Refuse a value that named nobody, in the spelling the caller used.
 
     The twin of ``refuseUnresolvedActor`` (``rine-core/src/resolve-agent.ts``),
     and factored out for the reason that one is: the ``@`` predicate choosing a
-    MATCHER in :func:`_find_in_agents` also chooses a REFUSAL, and two copies of
+    MATCHER in :func:`find_in_agents` also chooses a REFUSAL, and two copies of
     it drift — a spelling taught to one and not the other matches correctly and
     is then refused in the other spelling's words. That pair is
     load-bearing: three Python wrappers branch on which of the two leads came
@@ -401,7 +417,7 @@ def resolve_agent(
     if target:
         if is_uuid(target):
             return ResolvedActor(target)
-        found = _find_in_agents(agents, target)
+        found = find_in_agents(agents, target)
         if found is not None:
             return ResolvedActor(found)
         if len(agents) == 1:
@@ -414,6 +430,8 @@ def resolve_agent(
         return ResolvedActor(str(agents[0]["id"]))
 
     if len(agents) == 0:
-        raise ConfigError(f"{actor_refusal(agents)} Create one: client.create_agent('my-agent')")
+        raise ConfigError(
+            f"{actor_refusal(agents)} Create one: client.admin.create_agent('my-agent')"
+        )
 
     raise ConfigError(actor_refusal(agents))

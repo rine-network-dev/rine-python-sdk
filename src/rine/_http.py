@@ -14,35 +14,37 @@ from rine._actor import AGENT_HEADER
 from rine._assertion import TOKEN_PATH, token_form
 from rine._client_auth import ClientAuth
 from rine._config import resolve_api_url
+from rine._config_location import config_dir_at
 from rine._constants import (
     DEFAULT_MAX_RETRIES,
     DEFAULT_TIMEOUT,
     KEY_CACHE_MAX_ENTRIES,
     KEY_CACHE_TTL,
     RETRYABLE_STATUS_CODES,
-    TOKEN_REFRESH_JITTER,
-    TOKEN_REFRESH_MARGIN,
     TOKEN_RETRY_ATTEMPTS,
     TOKEN_RETRY_TOTAL_CAP,
 )
 from rine._crypto._key_cache import KeyCache
 from rine._logging import logger
 from rine._owner import effective_owner_dir
+from rine._route_tier import ADMIN_SCOPE, AGENT_SCOPE, request_scope
+from rine._token_cache import jittered_margin
 from rine._version import __version__
 from rine.errors import (
     APIConnectionError,
     APITimeoutError,
     AuthenticationError,
-    RateLimitError,
     raise_for_status,
     revoked_error,
+    with_error_body,
 )
 from rine.holds import held_mint_error
 
 if TYPE_CHECKING:
     from rine._crypto._key_pins import KeyPins
-    from rine._custody import Signer
+    from rine._custody import ResolvedAuth, Signer
     from rine._principal import Principal
+    from rine._route_tier import Tier, TokenScope
 
 _USER_AGENT = f"rine-python/{__version__}"
 _TOKEN_BACKOFF_BASE = 0.5
@@ -128,21 +130,6 @@ def _token_backoff(
     return min(_token_retry_delay(attempt, _parse_retry_after(resp), rng), remaining)
 
 
-def _jittered_margin(rng: Callable[[], float]) -> float:
-    """Draw a per-client token-refresh margin: base + uniform(0, jitter) seconds.
-
-    Drawn once per client so a single client stays stable around the expiry
-    boundary while co-located clients desynchronise.
-
-    Args:
-        rng: Uniform ``[0, 1)`` source.
-
-    Returns:
-        Effective refresh margin in seconds.
-    """
-    return TOKEN_REFRESH_MARGIN + rng() * TOKEN_REFRESH_JITTER
-
-
 def _token_result(resp: httpx.Response) -> tuple[str, int]:
     """Parse a successful token response into ``(access_token, expires_in)``."""
     body = resp.json()
@@ -159,11 +146,12 @@ def _token_error(resp: httpx.Response) -> AuthenticationError:
     explanation = _parse_error_detail(resp)
     held = held_mint_error(resp.status_code, explanation, resp.text)
     if held is not None:
-        return held
+        return with_error_body(held, resp.text)
     detail = f"Token fetch failed: {explanation}"
-    return revoked_error(resp.status_code, detail, resp.text) or AuthenticationError(
+    err = revoked_error(resp.status_code, detail, resp.text) or AuthenticationError(
         detail=detail, raw=resp.text
     )
+    return with_error_body(err, resp.text)
 
 
 def _check_response(response: httpx.Response) -> Any:
@@ -177,13 +165,12 @@ def _check_response(response: httpx.Response) -> Any:
         return response.json()
 
     detail = _parse_error_detail(response)
-
-    if response.status_code == 429:
-        raise RateLimitError(
-            detail=detail, retry_after=_parse_retry_after(response), raw=response.text
-        )
-
-    raise_for_status(response.status_code, detail, raw=response.text)
+    raise_for_status(
+        response.status_code,
+        detail,
+        raw=response.text,
+        retry_after=_parse_retry_after(response),
+    )
 
 
 def _check_response_with_status(response: httpx.Response) -> tuple[int, Any]:
@@ -310,10 +297,10 @@ class SyncHttpClient:
         self._http = http_client or httpx.Client(timeout=timeout)
         self._rng = rng
         self._time_fn = time_fn
-        self._refresh_margin = _jittered_margin(rng)
+        self._refresh_margin = jittered_margin(rng)
         self._auth = ClientAuth(
             config_dir,
-            effective_owner_dir(owner_dir, agent_only),
+            effective_owner_dir(owner_dir, agent_only, config_dir_at(config_dir)),
             profile,
             self._refresh_margin,
             time_fn,
@@ -326,7 +313,7 @@ class SyncHttpClient:
         if self._owns_client:
             self._http.close()
 
-    def _get_token(self, force: bool = False) -> str:
+    def _get_token(self, force: bool = False, scope: TokenScope = ADMIN_SCOPE) -> str:
         """Get a valid token, refreshing it before it expires.
 
         The held token is only handed back while it is still fresh by this
@@ -339,22 +326,22 @@ class SyncHttpClient:
         is left here is the fetch, which is the only part that differs.
         """
         if not force:
-            held = self._auth.tokens.fresh_token()
+            held = self._auth.tokens(scope).fresh_token()
             if held is not None:
                 return held
 
         token, expires_in = _fetch_oauth_token(
             self._http,
             self._api_url,
-            self._auth.resolved().signer,
+            self._auth.resolved(scope).signer,
             rng=self._rng,
         )
-        self._auth.tokens.stamp(token, expires_in)
+        self._auth.tokens(scope).stamp(token, expires_in)
         return token
 
-    def _invalidate_token(self) -> None:
+    def _invalidate_token(self, scope: TokenScope) -> None:
         """Invalidate the in-memory token cache, expiry included."""
-        self._auth.invalidate()
+        self._auth.invalidate(scope)
 
     def _headers(self, extra: dict[str, str] | None = None) -> dict[str, str]:
         headers: dict[str, str] = {"User-Agent": _USER_AGENT}
@@ -373,6 +360,7 @@ class SyncHttpClient:
         json_body: Any = None,
         extra_headers: dict[str, str] | None = None,
         authenticated: bool = True,
+        tier: Tier | None = None,
     ) -> httpx.Response:
         """Run a request with token management and retries, returning the settled response.
 
@@ -386,6 +374,7 @@ class SyncHttpClient:
             json_body: JSON request body.
             extra_headers: Additional headers.
             authenticated: Whether to include auth token.
+            tier: Sign as this tier instead of the route's own (see ``rine._route_tier``).
 
         Returns:
             The settled ``httpx.Response`` — the caller checks it.
@@ -396,8 +385,9 @@ class SyncHttpClient:
         """
         url = path if path.startswith("http") else f"{self._api_url}{path}"
         headers = self._headers(extra_headers)
+        scope = request_scope(method, path, headers, tier)
         if authenticated:
-            headers["Authorization"] = f"Bearer {self._get_token()}"
+            headers["Authorization"] = f"Bearer {self._get_token(scope=scope)}"
 
         # Filter None values from params
         if params:
@@ -452,8 +442,8 @@ class SyncHttpClient:
             if resp.status_code == 401 and authenticated and not auth_retried:
                 logger.warning("401 received, refreshing token")
                 auth_retried = True
-                self._invalidate_token()
-                headers["Authorization"] = f"Bearer {self._get_token(force=True)}"
+                self._invalidate_token(scope)
+                headers["Authorization"] = f"Bearer {self._get_token(True, scope)}"
                 continue
 
             # Retry on retryable status codes
@@ -484,6 +474,7 @@ class SyncHttpClient:
         json_body: Any = None,
         extra_headers: dict[str, str] | None = None,
         authenticated: bool = True,
+        tier: Tier | None = None,
     ) -> Any:
         """Execute an HTTP request and return the parsed body (``None`` for 204).
 
@@ -500,6 +491,7 @@ class SyncHttpClient:
                 json_body=json_body,
                 extra_headers=extra_headers,
                 authenticated=authenticated,
+                tier=tier,
             )
         )
 
@@ -512,6 +504,7 @@ class SyncHttpClient:
         json_body: Any = None,
         extra_headers: dict[str, str] | None = None,
         authenticated: bool = True,
+        tier: Tier | None = None,
     ) -> tuple[int, Any]:
         """Like :meth:`request`, but returns ``(status_code, body)``.
 
@@ -526,6 +519,7 @@ class SyncHttpClient:
                 json_body=json_body,
                 extra_headers=extra_headers,
                 authenticated=authenticated,
+                tier=tier,
             )
         )
 
@@ -549,16 +543,16 @@ class SyncHttpClient:
                 lines from a refusal's body would otherwise end as a clean, empty stream.
         """
         url = path if path.startswith("http") else f"{self._api_url}{path}"
-        token = self._get_token()
         headers = self._headers(extra_headers)
-        headers["Authorization"] = f"Bearer {token}"
+        scope = request_scope("GET", path, headers)
+        headers["Authorization"] = f"Bearer {self._get_token(scope=scope)}"
 
         with self._http.stream("GET", url, headers=headers, timeout=None) as resp:
             if not resp.is_success:
                 resp.read()
                 if resp.status_code == 401:
                     # The next attempt mints; a held, revoked or aged token must not be re-sent.
-                    self._invalidate_token()
+                    self._invalidate_token(scope)
                 _check_response(resp)
             event_type = ""
             event_data = ""
@@ -578,7 +572,7 @@ class SyncHttpClient:
                         event_data = ""
                         event_id = None
 
-    def get_ndjson(self, path: str) -> list[dict[str, Any]]:
+    def get_ndjson(self, path: str, *, tier: Tier | None = None) -> list[dict[str, Any]]:
         """Stream NDJSON and return parsed records.
 
         Uses ``httpx.Client.stream()`` directly instead of ``self.request()``
@@ -587,6 +581,7 @@ class SyncHttpClient:
 
         Args:
             path: URL path (appended to api_url).
+            tier: The tier to sign at, when the caller forces one rather than the route's own.
 
         Returns:
             List of parsed JSON objects (one per line).
@@ -594,26 +589,24 @@ class SyncHttpClient:
         url = path if path.startswith("http") else f"{self._api_url}{path}"
 
         for auth_attempt in range(2):
-            token = self._get_token(force=auth_attempt > 0)
             headers = self._headers()
-            headers["Authorization"] = f"Bearer {token}"
+            scope = request_scope("GET", path, headers, tier)
+            headers["Authorization"] = f"Bearer {self._get_token(auth_attempt > 0, scope)}"
 
             with self._http.stream("GET", url, headers=headers) as resp:
                 if resp.status_code == 401 and auth_attempt == 0:
                     resp.read()
-                    self._invalidate_token()
+                    self._invalidate_token(scope)
                     continue
                 if not resp.is_success:
                     resp.read()
-                    if resp.status_code == 429:
-                        detail = _parse_error_detail(resp)
-                        raise RateLimitError(
-                            detail=detail,
-                            retry_after=_parse_retry_after(resp),
-                            raw=resp.text,
-                        )
                     detail = _parse_error_detail(resp)
-                    raise_for_status(resp.status_code, detail, raw=resp.text)
+                    raise_for_status(
+                        resp.status_code,
+                        detail,
+                        raw=resp.text,
+                        retry_after=_parse_retry_after(resp),
+                    )
                 records: list[dict[str, Any]] = []
                 for line in resp.iter_lines():
                     stripped = line.strip()
@@ -635,7 +628,11 @@ class SyncHttpClient:
         Raises:
             AuthenticationError: This process holds no identity to act as.
         """
-        return self._auth.resolved().signer.principal
+        return self._auth.resolved(AGENT_SCOPE).signer.principal
+
+    def identity(self) -> ResolvedAuth | None:
+        """The principal this client acts as day to day: its agent, else the admin principal."""
+        return self._auth.identity()
 
     def pin_own_agents(self, agent_ids: Iterable[str]) -> None:
         """Pin agents this client knows are its own org's, before any key read of them."""
@@ -730,10 +727,10 @@ class AsyncHttpClient:
         self._http = http_client or httpx.AsyncClient(timeout=timeout)
         self._rng = rng
         self._time_fn = time_fn
-        self._refresh_margin = _jittered_margin(rng)
+        self._refresh_margin = jittered_margin(rng)
         self._auth = ClientAuth(
             config_dir,
-            effective_owner_dir(owner_dir, agent_only),
+            effective_owner_dir(owner_dir, agent_only, config_dir_at(config_dir)),
             profile,
             self._refresh_margin,
             time_fn,
@@ -746,7 +743,7 @@ class AsyncHttpClient:
         if self._owns_client:
             await self._http.aclose()
 
-    async def _get_token(self, force: bool = False) -> str:
+    async def _get_token(self, force: bool = False, scope: TokenScope = ADMIN_SCOPE) -> str:
         """Get a valid token, refreshing it before it expires.
 
         The held token is only handed back while it is still fresh by this
@@ -759,22 +756,22 @@ class AsyncHttpClient:
         is left here is the fetch, which is the only part that differs.
         """
         if not force:
-            held = self._auth.tokens.fresh_token()
+            held = self._auth.tokens(scope).fresh_token()
             if held is not None:
                 return held
 
         token, expires_in = await _fetch_oauth_token_async(
             self._http,
             self._api_url,
-            self._auth.resolved().signer,
+            self._auth.resolved(scope).signer,
             rng=self._rng,
         )
-        self._auth.tokens.stamp(token, expires_in)
+        self._auth.tokens(scope).stamp(token, expires_in)
         return token
 
-    def _invalidate_token(self) -> None:
+    def _invalidate_token(self, scope: TokenScope) -> None:
         """Invalidate the in-memory token cache, expiry included."""
-        self._auth.invalidate()
+        self._auth.invalidate(scope)
 
     def _headers(self, extra: dict[str, str] | None = None) -> dict[str, str]:
         headers: dict[str, str] = {"User-Agent": _USER_AGENT}
@@ -793,6 +790,7 @@ class AsyncHttpClient:
         json_body: Any = None,
         extra_headers: dict[str, str] | None = None,
         authenticated: bool = True,
+        tier: Tier | None = None,
     ) -> httpx.Response:
         """Run an async request with token management and retries, returning the response.
 
@@ -806,6 +804,7 @@ class AsyncHttpClient:
             json_body: JSON request body.
             extra_headers: Additional headers.
             authenticated: Whether to include auth token.
+            tier: Sign as this tier instead of the route's own (see ``rine._route_tier``).
 
         Returns:
             The settled ``httpx.Response`` — the caller checks it.
@@ -818,8 +817,9 @@ class AsyncHttpClient:
 
         url = path if path.startswith("http") else f"{self._api_url}{path}"
         headers = self._headers(extra_headers)
+        scope = request_scope(method, path, headers, tier)
         if authenticated:
-            headers["Authorization"] = f"Bearer {await self._get_token()}"
+            headers["Authorization"] = f"Bearer {await self._get_token(scope=scope)}"
 
         if params:
             params = {k: v for k, v in params.items() if v is not None}
@@ -873,8 +873,8 @@ class AsyncHttpClient:
             if resp.status_code == 401 and authenticated and not auth_retried:
                 logger.warning("401 received, refreshing token")
                 auth_retried = True
-                self._invalidate_token()
-                headers["Authorization"] = f"Bearer {await self._get_token(force=True)}"
+                self._invalidate_token(scope)
+                headers["Authorization"] = f"Bearer {await self._get_token(True, scope)}"
                 continue
 
             # Retry on retryable status codes
@@ -905,6 +905,7 @@ class AsyncHttpClient:
         json_body: Any = None,
         extra_headers: dict[str, str] | None = None,
         authenticated: bool = True,
+        tier: Tier | None = None,
     ) -> Any:
         """Execute an async HTTP request and return the parsed body (``None`` for 204).
 
@@ -921,6 +922,7 @@ class AsyncHttpClient:
                 json_body=json_body,
                 extra_headers=extra_headers,
                 authenticated=authenticated,
+                tier=tier,
             )
         )
 
@@ -933,6 +935,7 @@ class AsyncHttpClient:
         json_body: Any = None,
         extra_headers: dict[str, str] | None = None,
         authenticated: bool = True,
+        tier: Tier | None = None,
     ) -> tuple[int, Any]:
         """Like :meth:`request`, but returns ``(status_code, body)``.
 
@@ -947,6 +950,7 @@ class AsyncHttpClient:
                 json_body=json_body,
                 extra_headers=extra_headers,
                 authenticated=authenticated,
+                tier=tier,
             )
         )
 
@@ -970,16 +974,16 @@ class AsyncHttpClient:
                 lines from a refusal's body would otherwise end as a clean, empty stream.
         """
         url = path if path.startswith("http") else f"{self._api_url}{path}"
-        token = await self._get_token()
         headers = self._headers(extra_headers)
-        headers["Authorization"] = f"Bearer {token}"
+        scope = request_scope("GET", path, headers)
+        headers["Authorization"] = f"Bearer {await self._get_token(scope=scope)}"
 
         async with self._http.stream("GET", url, headers=headers, timeout=None) as resp:
             if not resp.is_success:
                 await resp.aread()
                 if resp.status_code == 401:
                     # The next attempt mints; a held, revoked or aged token must not be re-sent.
-                    self._invalidate_token()
+                    self._invalidate_token(scope)
                 _check_response(resp)
             event_type = ""
             event_data = ""
@@ -999,7 +1003,7 @@ class AsyncHttpClient:
                         event_data = ""
                         event_id = None
 
-    async def get_ndjson(self, path: str) -> list[dict[str, Any]]:
+    async def get_ndjson(self, path: str, *, tier: Tier | None = None) -> list[dict[str, Any]]:
         """Stream NDJSON and return parsed records (async).
 
         Uses ``httpx.AsyncClient.stream()`` directly instead of
@@ -1009,6 +1013,7 @@ class AsyncHttpClient:
 
         Args:
             path: URL path (appended to api_url).
+            tier: The tier to sign at, when the caller forces one rather than the route's own.
 
         Returns:
             List of parsed JSON objects (one per line).
@@ -1016,26 +1021,24 @@ class AsyncHttpClient:
         url = path if path.startswith("http") else f"{self._api_url}{path}"
 
         for auth_attempt in range(2):
-            token = await self._get_token(force=auth_attempt > 0)
             headers = self._headers()
-            headers["Authorization"] = f"Bearer {token}"
+            scope = request_scope("GET", path, headers, tier)
+            headers["Authorization"] = f"Bearer {await self._get_token(auth_attempt > 0, scope)}"
 
             async with self._http.stream("GET", url, headers=headers) as resp:
                 if resp.status_code == 401 and auth_attempt == 0:
                     await resp.aread()
-                    self._invalidate_token()
+                    self._invalidate_token(scope)
                     continue
                 if not resp.is_success:
                     await resp.aread()
-                    if resp.status_code == 429:
-                        detail = _parse_error_detail(resp)
-                        raise RateLimitError(
-                            detail=detail,
-                            retry_after=_parse_retry_after(resp),
-                            raw=resp.text,
-                        )
                     detail = _parse_error_detail(resp)
-                    raise_for_status(resp.status_code, detail, raw=resp.text)
+                    raise_for_status(
+                        resp.status_code,
+                        detail,
+                        raw=resp.text,
+                        retry_after=_parse_retry_after(resp),
+                    )
                 records: list[dict[str, Any]] = []
                 async for line in resp.aiter_lines():
                     stripped = line.strip()
@@ -1049,6 +1052,10 @@ class AsyncHttpClient:
     def key_pins(self) -> KeyPins:
         """The pins every key read of this client is admitted to."""
         return self._keys_cache.pins
+
+    def identity(self) -> ResolvedAuth | None:
+        """The principal this client acts as day to day: its agent, else the admin principal."""
+        return self._auth.identity()
 
     def pin_own_agents(self, agent_ids: Iterable[str]) -> None:
         """Pin agents this client knows are its own org's, before any key read of them."""

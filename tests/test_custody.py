@@ -22,6 +22,7 @@ from rine._custody import (
 )
 from rine._principal import agent_principal, branch_principal, org_principal
 from rine._profiles import add_profile_if_absent
+from rine._route_tier import ADMIN_SCOPE, AGENT_SCOPE
 from rine._types import Profile
 from rine._utils import to_base64url
 from rine.errors import ConfigError
@@ -214,7 +215,7 @@ def test_resolve_auth_when_no_owner_dir_then_agent_signer_whatever_the_host_hold
 def test_load_custody_when_no_owner_dir_and_no_branch_files_then_config_error(tmp_path):
     """An agent-only process cannot derive a branch: it holds no root."""
     config_dir = _runtime_dir(tmp_path)
-    with pytest.raises(ConfigError):
+    with pytest.raises(ConfigError, match="reads no owner directory"):
         load_custody(config_dir, None, "main")
 
 
@@ -229,8 +230,12 @@ def test_client_when_agent_only_and_host_owner_dir_populated_then_acts_as_the_ag
     default = client_class(config_dir=config_dir, api_url="http://rine.test")
     agent_only = client_class(config_dir=config_dir, api_url="http://rine.test", agent_only=True)
 
-    assert default._http._auth.resolved().signer.principal == org_principal(WORLD.org_id)
-    assert agent_only._http._auth.resolved().signer.principal == agent_principal(AGENT_ID)
+    assert default._http._auth.resolved(ADMIN_SCOPE).signer.principal == org_principal(
+        WORLD.org_id
+    )
+    assert agent_only._http._auth.resolved(AGENT_SCOPE).signer.principal == agent_principal(
+        AGENT_ID
+    )
 
 
 def test_client_when_agent_only_with_an_owner_dir_then_config_error(tmp_path):

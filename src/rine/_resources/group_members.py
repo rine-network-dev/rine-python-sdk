@@ -173,7 +173,7 @@ def remove_group_member(
     extra, acting_agent_id = _actor_for_removal(client, agent)
     if acting_agent_id is not None:
         settle_escrow_before_leave(
-            client._http, client._config_dir, group_id, agent_id, acting_agent_id
+            client._http, client._config_dir.path, group_id, agent_id, acting_agent_id
         )
 
     path = f"/groups/{group_id}/members/{agent_id}"
@@ -183,11 +183,13 @@ def remove_group_member(
     except Exception as err:
         if not _needs_removal_commit(err) or acting_agent_id is None:
             raise
-        removal = _evict(client._http, client._config_dir, acting_agent_id, group_id, agent_id)
+        removal = _evict(
+            client._http, client._config_dir.path, acting_agent_id, group_id, agent_id
+        )
         client._http.delete(path, params={"mls_removal_epoch": removal.epoch}, extra_headers=extra)
 
     retired = (
-        retire_local_group_state(client._config_dir, group_id, agent_id, acting_agent_id)
+        retire_local_group_state(client._config_dir.path, group_id, agent_id, acting_agent_id)
         if acting_agent_id is not None
         else RetiredGroupState(mls=False, sender_key=False)
     )
@@ -217,7 +219,7 @@ async def remove_group_member_async(
         await with_sync_http(
             client,
             lambda http: settle_escrow_before_leave(
-                http, client._config_dir, group_id, agent_id, leaver
+                http, client._config_dir.path, group_id, agent_id, leaver
             ),
         )
 
@@ -230,14 +232,14 @@ async def remove_group_member_async(
             raise
         actor = acting_agent_id
         removal = await with_sync_http(
-            client, lambda http: _evict(http, client._config_dir, actor, group_id, agent_id)
+            client, lambda http: _evict(http, client._config_dir.path, actor, group_id, agent_id)
         )
         await client._http.delete(
             path, params={"mls_removal_epoch": removal.epoch}, extra_headers=extra
         )
 
     retired = (
-        retire_local_group_state(client._config_dir, group_id, agent_id, acting_agent_id)
+        retire_local_group_state(client._config_dir.path, group_id, agent_id, acting_agent_id)
         if acting_agent_id is not None
         else RetiredGroupState(mls=False, sender_key=False)
     )

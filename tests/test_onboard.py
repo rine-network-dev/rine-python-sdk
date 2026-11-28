@@ -19,7 +19,15 @@ from rine._org_certs import branch_key_body
 from rine._owner import PHRASE_FILE, ROOT_KEY_FILE, load_root
 from rine._profiles import load_profiles
 from rine._utils import to_base64url
-from rine.errors import ConfigError, ConflictError, CryptoError, RineError, ServiceUnavailableError
+from rine.errors import (
+    ConfigError,
+    ConflictError,
+    CryptoError,
+    RateLimitError,
+    RineError,
+    ServiceUnavailableError,
+    ValidationError,
+)
 from rine.testing import WORLD, write_owner
 from rine.types import RegistrationResult
 
@@ -50,6 +58,7 @@ class TestValidateSlug:
         assert not validate_slug("a")  # too short
         assert not validate_slug("-start")  # leading hyphen
         assert not validate_slug("end-")  # trailing hyphen
+        assert not validate_slug("ab\n")  # a trailing newline is not a slug
         assert not validate_slug("UPPER")  # uppercase
         assert not validate_slug("has space")
         assert not validate_slug("a" * 33)  # too long
@@ -393,10 +402,43 @@ class TestRegisterGuards:
         owner = str(tmp_path / "owner")
         begin, _, _ = _mock_routes(owner)
 
-        with pytest.raises(RineError):
+        with pytest.raises(ValidationError) as refused:
             register(API, str(tmp_path / "cfg"), EMAIL, "Bad Slug", NAME, owner_dir=owner)
 
         assert not begin.called
+        assert refused.value.status == 422
+        assert refused.value.detail == (
+            'Invalid slug "Bad Slug" — must be 2-32 lowercase alphanumeric chars or hyphens, '
+            "no leading/trailing hyphen."
+        )
+
+    @respx.mock
+    def test_register_when_rate_limited_then_the_error_carries_retry_after(
+        self, tmp_path, monkeypatch
+    ):
+        _no_pow(monkeypatch)
+        owner = str(tmp_path / "owner")
+        begin, _, _ = _mock_routes(owner)
+        begin.mock(return_value=httpx.Response(429, headers={"Retry-After": "7"}, json={}))
+
+        with pytest.raises(RateLimitError) as refused:
+            register(API, str(tmp_path / "cfg"), EMAIL, SLUG, NAME, owner_dir=owner)
+
+        assert refused.value.retry_after == 7
+
+    @respx.mock
+    def test_register_when_the_email_is_taken_then_it_raises_conflict_error(
+        self, tmp_path, monkeypatch
+    ):
+        _no_pow(monkeypatch)
+        owner = str(tmp_path / "owner")
+        begin, _, _ = _mock_routes(owner)
+        begin.mock(return_value=httpx.Response(409, json={"detail": "Email already in use"}))
+
+        with pytest.raises(ConflictError) as refused:
+            register(API, str(tmp_path / "cfg"), EMAIL, SLUG, NAME, owner_dir=owner)
+
+        assert refused.value.status == 409
 
 
 class TestAsyncRegister:

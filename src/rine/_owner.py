@@ -14,7 +14,9 @@ import os
 
 from rine._atomic_file import create_atomic_exclusive
 from rine._config import _ensure_dir, _write_atomic
+from rine._config_location import ConfigDir, identity_store_dir, owner_dir_default
 from rine._crypto.phrase import phrase_from_entropy
+from rine._identity_file import read_identity_file
 from rine._utils import from_base64url, to_base64url
 from rine.errors import ConfigError
 
@@ -33,23 +35,41 @@ PHRASE_INSTRUCTION = (
 )
 
 
-def resolve_owner_dir() -> str:
-    """The owner directory: ``RINE_OWNER_DIR``, else ``~/.config/rine-owner``."""
+def resolve_owner_dir(config_dir: ConfigDir) -> str:
+    """The owner directory: ``RINE_OWNER_DIR``, else the config dir's ``identity.json`` hint.
+
+    The last resort is ``~/.config/rine-owner``. The hint is a path, never a secret; one
+    that names a dir the root may not live in is refused. ``config_dir`` is the dir the caller
+    acts from, never an ambient one.
+
+    Raises:
+        ConfigError: The hint names a dir the root may not live in, or ``identity.json``
+            is malformed.
+    """
     env_dir = os.environ.get(OWNER_DIR_ENV)
-    return os.path.abspath(env_dir) if env_dir else os.path.expanduser("~/.config/rine-owner")
+    if env_dir:
+        return os.path.abspath(env_dir)
+    identity = read_identity_file(config_dir.path)
+    if identity is None or identity.owner_dir is None:
+        return owner_dir_default()
+    assert_owner_dir_allowed(identity.owner_dir, config_dir)
+    return identity.owner_dir
 
 
-def effective_owner_dir(owner_dir: str | None, agent_only: bool) -> str | None:
+def effective_owner_dir(
+    owner_dir: str | None, agent_only: bool, config_dir: ConfigDir
+) -> str | None:
     """The owner directory a client reads, or ``None`` for an agent runtime that never reads one.
 
     An agent runtime never loads ``root.key``: ``agent_only`` is how a runtime
     (an adapter, a deployed agent) says so, whatever the host's owner directory holds.
+    Otherwise an explicit ``owner_dir`` wins, then :func:`resolve_owner_dir` for ``config_dir``.
 
     Raises:
         ConfigError: ``agent_only`` was combined with an explicit ``owner_dir``.
     """
     if not agent_only:
-        return owner_dir or resolve_owner_dir()
+        return owner_dir or resolve_owner_dir(config_dir)
     if owner_dir is not None:
         raise ConfigError("agent_only clients take no owner_dir.")
     return None
@@ -71,39 +91,42 @@ def _is_or_inside(path: str, parent: str) -> bool:
     return path == parent or path.startswith(parent + os.sep)
 
 
-def assert_owner_dir_allowed(owner_dir: str, config_dir: str | None = None) -> None:
-    """Refuse a dir where the root would be committed or read by a project runtime.
-
-    Every comparison is made on the resolved path, so a symlink into a repository
-    or a ``..`` alias of the project ``.rine`` does not get past it.
-
-    Args:
-        owner_dir: The directory that would hold ``root.key``.
-        config_dir: The runtime config dir the agents read, when it is known.
-
-    Raises:
-        ConfigError: ``owner_dir`` is inside a git worktree or a project ``.rine``,
-            or is the runtime config dir, inside it, or holds it.
-    """
-    path = os.path.realpath(owner_dir)
+def _assert_outside_repository(path: str) -> None:
     if _inside_git_worktree(path):
         raise ConfigError(
             f"Refusing to keep the org root inside a git worktree ({path}). "
             f"Set {OWNER_DIR_ENV} to a directory outside any repository."
         )
-    if _is_or_inside(path, os.path.realpath(os.path.join(os.getcwd(), ".rine"))):
-        raise ConfigError(
-            f"Refusing to keep the org root in a project .rine directory ({path}). "
-            f"Set {OWNER_DIR_ENV} to a private directory."
-        )
-    if config_dir is not None:
-        runtime = os.path.realpath(config_dir)
+
+
+def assert_owner_dir_allowed(owner_dir: str, config_dir: ConfigDir) -> None:
+    """Refuse a dir where the root would be committed or read by a runtime.
+
+    Every comparison is made on the resolved path, so a symlink into a repository
+    or a ``..`` alias of the config dir does not get past it.
+
+    Args:
+        owner_dir: The directory that would hold ``root.key``.
+        config_dir: The runtime config dir the agents read.
+
+    Raises:
+        ConfigError: ``owner_dir`` is inside a git worktree, is the runtime config dir (by
+            its read path or its shown path), nests with it, or sits inside the identity store.
+    """
+    path = os.path.realpath(owner_dir)
+    _assert_outside_repository(path)
+    for runtime in {os.path.realpath(config_dir.path), os.path.realpath(config_dir.shown)}:
         if _is_or_inside(path, runtime) or _is_or_inside(runtime, path):
             raise ConfigError(
                 f"Refusing to keep the org root in or around the runtime config directory "
-                f"({runtime}): agents read that directory. "
-                f"Set {OWNER_DIR_ENV} to a separate private directory."
+                f"({config_dir.shown}). Set {OWNER_DIR_ENV} to a separate directory."
             )
+    if _is_or_inside(path, os.path.realpath(identity_store_dir())):
+        raise ConfigError(
+            f"Refusing to keep the org root inside the identity store ({path}): every agent "
+            f"runtime reads there. Set {OWNER_DIR_ENV} to a directory outside "
+            "~/.config/rine-ids, such as ~/.config/rine-owner."
+        )
 
 
 def _root_taken_error(owner_dir: str) -> ConfigError:
@@ -112,15 +135,19 @@ def _root_taken_error(owner_dir: str) -> ConfigError:
     )
 
 
-def assert_fresh_owner_dir(owner_dir: str, config_dir: str | None = None) -> None:
+def _assert_no_org_in(owner_dir: str) -> None:
+    if has_root(owner_dir):
+        raise _root_taken_error(owner_dir)
+
+
+def assert_fresh_owner_dir(owner_dir: str, config_dir: ConfigDir) -> None:
     """Refuse a dir that is unsafe (see :func:`assert_owner_dir_allowed`) or holds a root.
 
     Raises:
         ConfigError: The dir is unsafe, or already holds an org (one org per dir).
     """
     assert_owner_dir_allowed(owner_dir, config_dir)
-    if has_root(owner_dir):
-        raise _root_taken_error(owner_dir)
+    _assert_no_org_in(owner_dir)
 
 
 def has_root(owner_dir: str) -> bool:
@@ -158,7 +185,8 @@ def save_root(owner_dir: str, root: bytes) -> None:
     Raises:
         ConfigError: The dir is unsafe, or already holds a root (one org per dir).
     """
-    assert_fresh_owner_dir(owner_dir)
+    _assert_outside_repository(os.path.realpath(owner_dir))
+    _assert_no_org_in(owner_dir)
     _ensure_dir(owner_dir)
     os.chmod(owner_dir, 0o700)
     root_line = f"{to_base64url(root)}\n".encode()

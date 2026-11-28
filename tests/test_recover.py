@@ -22,6 +22,7 @@ from rine._crypto.phrase import PhraseError, phrase_from_entropy
 from rine._owner import has_root, load_root
 from rine._principal import org_principal
 from rine._profiles import get_profile
+import rine._recover as recover_module
 from rine._recover import (
     NO_ORG_FOR_PHRASE,
     RECOVERY_NOTES,
@@ -329,6 +330,36 @@ def test_recover_when_a_later_request_fails_then_no_root_is_written(tmp_path):
         recover_org(API, _config_dir(tmp_path), PHRASE, owner_dir=owner_dir)
 
     assert not has_root(owner_dir)
+
+
+@respx.mock
+@pytest.mark.parametrize("failure", [InternalServerError("boom"), KeyboardInterrupt()])
+def test_recover_when_the_reseat_fails_then_the_owner_dir_is_clean_and_a_second_recover_succeeds(
+    tmp_path, monkeypatch, failure
+):
+    """A reseat that fails, or is interrupted, leaves no org in the owner dir: run it again."""
+    _mock_happy_routes()
+    config_dir, owner_dir = _config_dir(tmp_path), _owner_dir(tmp_path)
+    reseat = recover_module.reseat_closed_groups
+
+    def fail(*_args, **_kwargs):
+        raise failure
+
+    monkeypatch.setattr("rine._recover.reseat_closed_groups", fail)
+    with pytest.raises(type(failure)):
+        recover_org(API, config_dir, PHRASE, owner_dir=owner_dir)
+
+    principal = str(org_principal(WORLD.org_id))
+    assert not has_root(owner_dir)
+    assert get_profile(owner_dir) is None
+    assert get_cached_token_entry(owner_dir, principal) is None
+
+    monkeypatch.setattr("rine._recover.reseat_closed_groups", reseat)
+    report = recover_org(API, config_dir, PHRASE, owner_dir=owner_dir)
+
+    assert report.org_id == WORLD.org_id
+    assert load_root(owner_dir) == WORLD.root
+    assert get_profile(owner_dir)["principal"] == principal
 
 
 @respx.mock
