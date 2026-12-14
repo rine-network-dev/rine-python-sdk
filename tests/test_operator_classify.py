@@ -230,6 +230,86 @@ class TestLedger:
         assert "n-prune" not in entries
 
 
+NOTICE = "fleet.notice"
+
+
+def notice(reason: str) -> OperatorVerdict:
+    """A system notice verdict."""
+    return OperatorVerdict("system_notice", reason)  # type: ignore[arg-type]
+
+
+class TestFleetNotice:
+    """A signed fleet notice is information: every outcome that would be operator is a notice."""
+
+    def test_classify_when_a_notice_passes_every_condition_then_system_notice(self, w):
+        """Classify when a notice passes every condition then system notice."""
+        row = w.console_row(purpose=NOTICE)
+        assert classify_operator_row(w.context(), row) == notice("new")
+
+    def test_classify_when_a_notice_has_no_statement_then_other(self, w):
+        """Classify when a notice has no statement then other."""
+        row = w.row({"text": "Hosting is approved.", "fleet_notice": "hosting_granted"})
+        assert classify_operator_row(w.context(), row) == other("no_statement")
+
+    def test_classify_when_a_notice_is_signed_by_another_key_then_other(self, w):
+        """Classify when a notice is signed by another key then other."""
+        row = w.console_row(STRANGER_ID, row_over={"from_agent_id": SEAT_ID}, purpose=NOTICE)
+        assert classify_operator_row(w.context(), row) == other("wrong_key")
+
+    def test_classify_when_the_purpose_is_unknown_then_other(self, w):
+        """Classify when the purpose is unknown then other."""
+        row = w.console_row(purpose="fleet.notices")
+        assert classify_operator_row(w.context(), row) == other("wrong_purpose")
+
+    def test_classify_when_a_notice_names_another_agent_then_other(self, w):
+        """Classify when a notice names another agent then other."""
+        row = w.console_row(purpose=NOTICE, agent=STRANGER_ID)
+        assert classify_operator_row(w.context(), row) == other("wrong_recipient")
+
+    def test_classify_when_a_notice_is_issued_six_minutes_ahead_then_other(self, w):
+        """Classify when a notice is issued six minutes ahead then other."""
+        row = w.console_row(purpose=NOTICE, issued_at=minutes_ahead(6))
+        assert classify_operator_row(w.context(), row) == other("future")
+
+    def test_classify_when_a_notice_is_older_than_24_hours_then_system_notice_expired(self, w):
+        """Classify when a notice is older than 24 hours then system notice expired."""
+        row = w.console_row(purpose=NOTICE, issued_at=hours_ago(25))
+        assert classify_operator_row(w.context(), row) == notice("expired")
+
+    def test_classify_when_the_notice_nonce_arrives_on_another_row_then_other_and_warns(self, w):
+        """Classify when the notice nonce arrives on another row then other and warns."""
+        first = w.console_row(purpose=NOTICE, nonce="n-notice")
+        replay = w.console_row(purpose=NOTICE, nonce="n-notice", row_over={"row_id": "row-2"})
+        assert classify_operator_row(w.context(), first) == notice("new")
+        assert classify_operator_row(w.context(), replay) == other("replay")
+        assert len(w.warnings) == 1
+
+    def test_classify_when_a_notice_is_seen_again_then_the_reasons_keep_their_class(self, w):
+        """Classify when a notice is seen again then the reasons keep their class."""
+        wake = w.console_row(purpose=NOTICE, row_over={"renders_text": False})
+        read = dataclasses.replace(wake, renders_text=True)
+        assert classify_operator_row(w.context(), wake) == notice("new")
+        assert classify_operator_row(w.context(), read) == notice("redelivered")
+        assert classify_operator_row(w.context(), read) == notice("already_rendered")
+
+    def test_classify_when_a_notice_is_context_only_then_system_notice_context_only(self, w):
+        """Classify when a notice is context only then system notice context only."""
+        row = w.console_row(purpose=NOTICE, row_over={"context_only": "hold"})
+        assert classify_operator_row(w.context(), row) == notice("context_only")
+
+    def test_classify_when_a_nonce_was_spent_as_a_command_then_the_notice_is_a_replay(self, w):
+        """The ledger is shared across purposes: one nonce is never both."""
+        command = w.console_row(nonce="n-shared")
+        as_notice = w.console_row(purpose=NOTICE, nonce="n-shared", row_over={"row_id": "row-2"})
+        assert classify_operator_row(w.context(), command) == OPERATOR_NEW
+        assert classify_operator_row(w.context(), as_notice) == other("replay")
+
+    def test_classify_when_no_pin_is_configured_then_a_notice_is_other(self, w):
+        """Classify when no pin is configured then a notice is other."""
+        row = w.console_row(purpose=NOTICE)
+        assert classify_operator_row(w.context(pin=None), row) == other("no_pin")
+
+
 def test_parse_operator_statement_when_a_body_nests_past_the_parser_limit_then_none() -> None:
     """A RecursionError in the parser would stall the caller's poll loop."""
     assert parse_operator_statement("[" * 100_000 + "]" * 100_000) is None

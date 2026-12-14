@@ -25,6 +25,7 @@ from rine._constants import (
     TOKEN_RETRY_TOTAL_CAP,
 )
 from rine._crypto._key_cache import KeyCache
+from rine._files.file_error_map import is_spent_budget
 from rine._logging import logger
 from rine._owner import effective_owner_dir
 from rine._route_tier import ADMIN_SCOPE, AGENT_SCOPE, request_scope
@@ -34,8 +35,10 @@ from rine.errors import (
     APIConnectionError,
     APITimeoutError,
     AuthenticationError,
+    RineApiError,
     raise_for_status,
     revoked_error,
+    status_error,
     with_error_body,
 )
 from rine.holds import held_mint_error
@@ -49,6 +52,9 @@ if TYPE_CHECKING:
 _USER_AGENT = f"rine-python/{__version__}"
 _TOKEN_BACKOFF_BASE = 0.5
 _TOKEN_BACKOFF_CAP = 8.0
+# A reset, timeout or dropped connection to the token endpoint: the server may never have
+# seen the POST. Proxy and protocol-config errors are not here; a retry cannot fix them.
+_TOKEN_TRANSPORT_ERRORS = (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError)
 _TOKEN_FORM_HEADERS = {"Content-Type": "application/x-www-form-urlencoded"}
 
 
@@ -106,15 +112,17 @@ def _token_retry_delay(attempt: int, retry_after: float | None, rng: Callable[[]
 
 
 def _token_backoff(
-    resp: httpx.Response, attempt: int, slept: float, rng: Callable[[], float]
+    failure: httpx.Response | httpx.HTTPError, attempt: int, slept: float, rng: Callable[[], float]
 ) -> float | None:
-    """Compute the sleep before retrying a token 429, or ``None`` to fail now.
+    """Compute the sleep before retrying a failed token POST, or ``None`` to fail now.
 
-    Returns ``None`` when the response is not a retryable 429, no attempts
-    remain, or the cumulative-sleep budget (``TOKEN_RETRY_TOTAL_CAP``) is spent.
+    A 429, a 5xx and a transport failure (reset, timeout, dropped connection) are
+    retried; any other response is a refusal and fails fast. ``None`` also comes back
+    when no attempts remain, or the cumulative-sleep budget (``TOKEN_RETRY_TOTAL_CAP``)
+    is spent.
 
     Args:
-        resp: The failed token response.
+        failure: The failed token response, or the transport error that kept one from coming.
         attempt: Zero-based attempt index just completed.
         slept: Seconds already slept across prior retries.
         rng: Uniform ``[0, 1)`` source.
@@ -122,12 +130,37 @@ def _token_backoff(
     Returns:
         Seconds to sleep, or ``None`` to fail fast.
     """
-    if resp.status_code != 429 or attempt >= TOKEN_RETRY_ATTEMPTS - 1:
+    retry_after = None
+    if isinstance(failure, httpx.Response):
+        if failure.status_code != 429 and failure.status_code < 500:
+            return None
+        retry_after = _parse_retry_after(failure)
+    elif not isinstance(failure, _TOKEN_TRANSPORT_ERRORS):
+        return None
+    if attempt >= TOKEN_RETRY_ATTEMPTS - 1:
         return None
     remaining = TOKEN_RETRY_TOTAL_CAP - slept
     if remaining <= 0:
         return None
-    return min(_token_retry_delay(attempt, _parse_retry_after(resp), rng), remaining)
+    return min(_token_retry_delay(attempt, retry_after, rng), remaining)
+
+
+def _token_retry(
+    failure: httpx.Response | httpx.HTTPError, attempt: int, slept: float, rng: Callable[[], float]
+) -> float:
+    """The sleep before the next token attempt, or raise the failure's final error."""
+    delay = _token_backoff(failure, attempt, slept, rng)
+    if delay is not None:
+        what = (
+            failure.status_code if isinstance(failure, httpx.Response) else type(failure).__name__
+        )
+        logger.warning("Token fetch failed (%s), retrying in %.1fs", what, delay)
+        return delay
+    if isinstance(failure, httpx.Response):
+        raise _token_error(failure)
+    if isinstance(failure, httpx.TimeoutException):
+        raise APITimeoutError("Token fetch timed out") from failure
+    raise APIConnectionError("Token fetch failed: could not reach the server") from failure
 
 
 def _token_result(resp: httpx.Response) -> tuple[str, int]:
@@ -136,14 +169,20 @@ def _token_result(resp: httpx.Response) -> tuple[str, int]:
     return body["access_token"], body.get("expires_in", 900)
 
 
-def _token_error(resp: httpx.Response) -> AuthenticationError:
+def _token_error(resp: httpx.Response) -> RineApiError:
     """Build the hard-failure error for a non-success token response.
+
+    A 5xx is the server failing, not the credential: it comes back as that status's
+    error (:class:`InternalServerError`, :class:`ServiceUnavailableError`, or a plain
+    :class:`RineApiError`), never as an :class:`AuthenticationError`.
 
     A refusal that names a revoked principal comes back as the typed
     :class:`PrincipalRevokedError`, and one that names a hold as :class:`PrincipalHeldError`
     carrying the server's own sentence, so a caller can tell either from a bad credential.
     """
     explanation = _parse_error_detail(resp)
+    if resp.status_code >= 500:
+        return status_error(resp.status_code, f"Token fetch failed: {explanation}", resp.text)
     held = held_mint_error(resp.status_code, explanation, resp.text)
     if held is not None:
         return with_error_body(held, resp.text)
@@ -195,10 +234,12 @@ def _fetch_oauth_token(
     Every attempt carries a fresh assertion: its ``jti`` is single-use, so a
     retry that resent the first form would be refused as a replay.
 
-    On a ``429`` the POST is retried up to ``TOKEN_RETRY_ATTEMPTS`` times,
-    honouring ``Retry-After`` (else exponential backoff with full jitter) and
-    capping cumulative sleep at ``TOKEN_RETRY_TOTAL_CAP`` seconds. Non-429
-    failures fail fast.
+    On a ``429``, a 5xx or a transport failure the POST is retried up to
+    ``TOKEN_RETRY_ATTEMPTS`` times, honouring ``Retry-After`` (else exponential
+    backoff with full jitter) and capping cumulative sleep at ``TOKEN_RETRY_TOTAL_CAP``
+    seconds. A 5xx that outlasts the retries raises its status error and a transport
+    failure raises :class:`APIConnectionError` or :class:`APITimeoutError`; any other
+    refusal fails fast as a typed :class:`AuthenticationError`.
 
     Args:
         http: HTTP client.
@@ -212,13 +253,14 @@ def _fetch_oauth_token(
     slept = 0.0
     for attempt in range(TOKEN_RETRY_ATTEMPTS):
         form = token_form(signer, api_url)
-        resp = http.post(f"{api_url}{TOKEN_PATH}", data=form, headers=_TOKEN_FORM_HEADERS)
-        if resp.is_success:
-            return _token_result(resp)
-        delay = _token_backoff(resp, attempt, slept, rng)
-        if delay is None:
-            raise _token_error(resp)
-        logger.warning("429 on token fetch, retrying in %.1fs", delay)
+        try:
+            resp = http.post(f"{api_url}{TOKEN_PATH}", data=form, headers=_TOKEN_FORM_HEADERS)
+        except _TOKEN_TRANSPORT_ERRORS as exc:
+            delay = _token_retry(exc, attempt, slept, rng)
+        else:
+            if resp.is_success:
+                return _token_result(resp)
+            delay = _token_retry(resp, attempt, slept, rng)
         time.sleep(delay)
         slept += delay
     raise AuthenticationError(detail="Token fetch failed: retries exhausted")
@@ -237,13 +279,16 @@ async def _fetch_oauth_token_async(
     slept = 0.0
     for attempt in range(TOKEN_RETRY_ATTEMPTS):
         form = token_form(signer, api_url)
-        resp = await http.post(f"{api_url}{TOKEN_PATH}", data=form, headers=_TOKEN_FORM_HEADERS)
-        if resp.is_success:
-            return _token_result(resp)
-        delay = _token_backoff(resp, attempt, slept, rng)
-        if delay is None:
-            raise _token_error(resp)
-        logger.warning("429 on token fetch, retrying in %.1fs", delay)
+        try:
+            resp = await http.post(
+                f"{api_url}{TOKEN_PATH}", data=form, headers=_TOKEN_FORM_HEADERS
+            )
+        except _TOKEN_TRANSPORT_ERRORS as exc:
+            delay = _token_retry(exc, attempt, slept, rng)
+        else:
+            if resp.is_success:
+                return _token_result(resp)
+            delay = _token_retry(resp, attempt, slept, rng)
         await asyncio.sleep(delay)
         slept += delay
     raise AuthenticationError(detail="Token fetch failed: retries exhausted")
@@ -447,7 +492,11 @@ class SyncHttpClient:
                 continue
 
             # Retry on retryable status codes
-            if resp.status_code in RETRYABLE_STATUS_CODES and attempt < self._max_retries:
+            if (
+                resp.status_code in RETRYABLE_STATUS_CODES
+                and attempt < self._max_retries
+                and not is_spent_budget(resp)
+            ):
                 if resp.status_code == 429:
                     retry_after = float(resp.headers.get("Retry-After", 1))
                     logger.warning("429 rate limited, retrying in %.1fs", retry_after)
@@ -878,7 +927,11 @@ class AsyncHttpClient:
                 continue
 
             # Retry on retryable status codes
-            if resp.status_code in RETRYABLE_STATUS_CODES and attempt < self._max_retries:
+            if (
+                resp.status_code in RETRYABLE_STATUS_CODES
+                and attempt < self._max_retries
+                and not is_spent_budget(resp)
+            ):
                 if resp.status_code == 429:
                     retry_after = float(resp.headers.get("Retry-After", 1))
                     logger.warning("429 rate limited, retrying in %.1fs", retry_after)

@@ -41,6 +41,17 @@ from rine._constants import (
 )
 from rine._crypto._sender_verify import is_authenticity_failure
 from rine._crypto.phrase import PhraseError
+from rine._files.payload import attachments_digest, fallback_line
+from rine._files.report import MessageReport, build_report
+from rine._files.types import (
+    Attachment,
+    AttachmentInput,
+    AttachmentRef,
+    BlobPage,
+    BlobRef,
+    FilesUsage,
+    MalformedAttachments,
+)
 from rine._group_join import JOIN_REFERENCE_RULE
 from rine._group_recovery import SenderKeyRecoveryResult
 from rine._group_ref import (
@@ -107,6 +118,7 @@ from rine.control_frames import (
     HIDDEN_CONTROL_FRAME_READ,
     OPERATOR_CONTENT_NOTICE,
     OPERATOR_HISTORY_NOTICE,
+    SYSTEM_NOTICE_CONTENT_NOTICE,
     UNTRUSTED_CONTENT_NOTICE,
     control_frame_reply_refusal,
     group_invite_notice,
@@ -230,6 +242,7 @@ from rine.operator_quote import (
     wrap_third_party_text,
 )
 from rine.operator_statement import (
+    FLEET_NOTICE_PURPOSE,
     OPERATOR_COMMAND_PURPOSE,
     OPERATOR_FUTURE_SKEW_MS,
     OPERATOR_STATEMENT_KEY,
@@ -257,6 +270,7 @@ from rine.types import (
     FunnelTier,
     GroupCatchUp,
     GroupCreateResult,
+    GroupJoinPreview,
     GroupMember,
     GroupRead,
     GroupSummary,
@@ -279,6 +293,7 @@ from rine.types import (
     SendAndWaitResult,
     SenderKeyChange,
     ThreadEntry,
+    TranscriptPage,
     VerificationStatus,
     VerifyIdentityResult,
     VoteResponse,
@@ -319,6 +334,18 @@ __all__ = [
     # Clients
     "RineClient",
     "SyncRineClient",
+    # Attachments. The errors they raise are in ``rine.file_errors``.
+    "Attachment",
+    "AttachmentInput",
+    "AttachmentRef",
+    "BlobPage",
+    "BlobRef",
+    "FilesUsage",
+    "MalformedAttachments",
+    "MessageReport",
+    "attachments_digest",
+    "build_report",
+    "fallback_line",
     # Onboarding. ``register``/``async_register`` are the TypeScript SDK's and
     # the CLI's spelling of the same two functions, bound here to the very
     # objects ``onboard``/``async_onboard`` name — a reader who reaches for the
@@ -442,6 +469,7 @@ __all__ = [
     "HIDDEN_CONTROL_FRAME_READ",
     "OPERATOR_CONTENT_NOTICE",
     "OPERATOR_HISTORY_NOTICE",
+    "SYSTEM_NOTICE_CONTENT_NOTICE",
     "UNTRUSTED_CONTENT_NOTICE",
     "control_frame_reply_refusal",
     "group_invite_notice",
@@ -450,6 +478,7 @@ __all__ = [
     "is_hidden_from_model",
     # Operator authority for console messages (twin of ``rine-core``'s ``operator-*``).
     "NEUTRALISED_NOTICE",
+    "FLEET_NOTICE_PURPOSE",
     "OPERATOR_COMMAND_PURPOSE",
     "OPERATOR_FUTURE_SKEW_MS",
     "OPERATOR_STATEMENT_KEY",
@@ -527,6 +556,7 @@ __all__ = [
     # from its own root for the same reason.
     "GroupRemovalEncryption",
     "GroupRemovalResult",
+    "GroupJoinPreview",
     "GroupSummary",
     # The funnel control plane, `client.funnel`: a hook, and the result of creating one.
     "FunnelTier",
@@ -556,6 +586,7 @@ __all__ = [
     "SendAndWaitResult",
     "SenderKeyChange",
     "ThreadEntry",
+    "TranscriptPage",
     "VerifyIdentityResult",
     "VoteResponse",
     "WebhookCreated",

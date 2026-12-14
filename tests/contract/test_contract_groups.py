@@ -13,6 +13,7 @@ import httpx
 import respx
 
 from rine.types import (
+    GroupJoinPreview,
     GroupMember,
     GroupRead,
     InviteResult,
@@ -119,6 +120,18 @@ class TestInviteDispatch:
         assert isinstance(result, InviteResult)
         assert result.status == "invited"
         assert result.request_id is None
+
+
+class TestJoinPreview:
+    """join_preview() reads the invitee's view of an open group: exactly four fields."""
+
+    @respx.mock
+    def test_join_preview_200_parses_the_four_fields(self, sync_client):
+        _mock_token()
+        env = _mock("get", f"/groups/{GROUP_ID}/join-preview", "groups_join_preview_200")
+        result = sync_client.groups.join_preview(GROUP_ID)
+        assert isinstance(result, GroupJoinPreview)
+        assert result.model_dump() == env["body"]
 
 
 class TestModelParseFloor:

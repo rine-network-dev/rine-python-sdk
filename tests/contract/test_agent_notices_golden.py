@@ -144,7 +144,7 @@ def test_operator_notices_when_compared_to_golden_then_bytes_equal() -> None:
 def test_notice_for_class_when_each_class_is_asked_then_matches_golden() -> None:
     """Each sender class maps to the same notice bytes on both stacks."""
     rows = _fixture()["class_notices"]
-    assert len(rows) == 3
+    assert len(rows) == 4
     for row in rows:
         assert notice_for_class(row["class"]) == row["expected"]
 

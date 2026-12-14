@@ -1,0 +1,11 @@
+{
+  "body": {
+    "enrollment_policy": "open",
+    "handle": "#cg-preview@corg.rine.network",
+    "member_count": 1,
+    "name": "cg-preview"
+  },
+  "endpoint": "GET /groups/{group_id}/join-preview",
+  "scenario": "open group an invitee may join",
+  "status": 200
+}

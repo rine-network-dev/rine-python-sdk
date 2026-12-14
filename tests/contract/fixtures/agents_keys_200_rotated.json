@@ -9,6 +9,7 @@
       "kty": "OKP",
       "x": "uWAI4NhLhNRcC2q_dXQ_ThBf9hSKvaO-EYZmOAp7ag0"
     },
+    "hosted_by": null,
     "key_gen": 1,
     "mls_signing_public_key": {
       "crv": "Ed25519",

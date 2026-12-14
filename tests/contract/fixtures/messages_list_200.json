@@ -2,6 +2,7 @@
   "body": {
     "items": [
       {
+        "blobs": [],
         "content_type": "application/json",
         "context_only": null,
         "conversation_id": "00000000-0000-0000-0000-000000000000",

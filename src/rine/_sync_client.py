@@ -11,12 +11,13 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterator, Sequence
     from uuid import UUID
 
     import httpx
 
     from rine._crypto.message import DecryptResult
+    from rine._files.types import Attachment, AttachmentInput
     from rine._mls import MlsCutoverResult
     from rine.operator_classify import OperatorContext
     from rine.x402.policy_trust import PolicyRead
@@ -39,6 +40,7 @@ from rine._crypto.sender_keys_helpers import (
     save_sender_key_state,
     sender_keys_retired,
 )
+from rine._files.sync_mixin import SyncFilesMixin
 from rine._group_join import (
     DirectoryHandleScan,
     ambiguous_invitation_join_refusal,
@@ -47,7 +49,7 @@ from rine._group_join import (
     is_invitation_of_that_name,
     unresolved_handle_join_refusal,
 )
-from rine._group_recovery import SenderKeyScan, unscanned_beyond_page
+from rine._group_recovery import SenderKeyScan
 from rine._group_ref import (
     is_bare_reference,
     is_sigil_group_reference,
@@ -91,6 +93,9 @@ from rine._sk_negative_cache import (
     SENDER_KEY_ROW_FAILURES,
     missing_sender_key,
 )
+from rine._sk_scan_listing import list_distribution_rows_sync
+from rine._spaces.notice import ingest_space_notice
+from rine._spaces.sync_mixin import SyncSpaceMixin
 from rine._sync_admin import SyncAdmin
 from rine._thread import to_thread_entry
 from rine._utils import apply_cleartext_fields
@@ -112,6 +117,7 @@ from rine.thread_words import (
     named_conversation_uuid,
     refuse_if_two_transcript_references,
 )
+from rine.transcript_query import transcript_query
 from rine.types import (
     AgentCardRead,
     AgentProfile,
@@ -127,6 +133,7 @@ from rine.types import (
     PollTokenResponse,
     SendAndWaitResult,
     ThreadEntry,
+    TranscriptPage,
     WhoAmI,
 )
 
@@ -134,7 +141,7 @@ from rine.types import (
 InboxStatus = Literal["new", "delivered", "read"]
 
 
-class SyncRineClient(BaseRineClient):
+class SyncRineClient(SyncFilesMixin, SyncSpaceMixin, BaseRineClient):
     """Synchronous client for the Rine messaging platform.
 
     Identical API surface to ``RineClient`` without ``async``/``await``.
@@ -662,6 +669,7 @@ class SyncRineClient(BaseRineClient):
         idempotency_key: str | None = None,
         metadata: dict[str, Any] | None = None,
         content_type: str | None = None,
+        attachments: Sequence[AttachmentInput | Attachment] = (),
     ) -> MessageRead:
         """Send an encrypted message (1:1 or group).
 
@@ -690,6 +698,8 @@ class SyncRineClient(BaseRineClient):
             metadata: Optional cleartext (server-visible) message metadata, e.g.
                 the x402 payment-status marker.
             content_type: Optional payload content type (e.g. ``application/json``).
+            attachments: Files to attach, as :class:`AttachmentInput` bytes or received
+                :class:`Attachment` values to forward. The payload must be a JSON object.
 
         Returns:
             MessageRead of the sent message.
@@ -712,6 +722,7 @@ class SyncRineClient(BaseRineClient):
         elif classify_reference(to) == REF_CLASS_ID:
             to = self._group_handle_for_id_recipient(to, agent)
 
+        payload, attached = self._prepare_attachments(payload, attachments, agent_id)
         escrow_group_id: str | None = None
         if to.startswith("#"):
             result, body, group = self._encrypt_group(agent_id, to, payload, message_type)
@@ -721,6 +732,7 @@ class SyncRineClient(BaseRineClient):
             _, body = self._encrypt_dm(agent_id, to, payload, message_type)
 
         apply_cleartext_fields(body, metadata, content_type)
+        body.update(attached)
 
         def post() -> Any:
             return self._http.post("/messages", json_body=body, extra_headers=headers or None)
@@ -1018,8 +1030,13 @@ class SyncRineClient(BaseRineClient):
             )
             return msg
         msg.plaintext = result.plaintext
+        msg._envelope = result.envelope
         msg.verified = result.verified
+        ingest_space_notice(self._default_space_state(), msg)
         msg.verification_status = result.verification_status
+        msg.attachments, msg.attachments_malformed = self._received_attachments(
+            msg, agent_id, sender
+        )
         # A sender that rotated past this client's cached key is reported, not
         # quietly absorbed — the caller decides what a rotation means to it.
         msg.key_changed = result.key_changed
@@ -1135,14 +1152,12 @@ class SyncRineClient(BaseRineClient):
             sender_key_state_from_distribution,
         )
 
-        data = self._http.get(
-            f"/agents/{agent_id}/messages",
-            params={"type": MessageType.SENDER_KEY_DISTRIBUTION, "limit": 100},
-        )
-        items = data.get("items", []) if isinstance(data, dict) else data
-        # The page is always read to the end here, so what the pass did not open
-        # is exactly what the listing holds beyond it.
-        unscanned = unscanned_beyond_page(data, len(items))
+        # Every page is read to the end, up to a bound: a key whose distribution sits
+        # past the first hundred rows is not lost for good. What the pass did not open
+        # is exactly what the listing holds beyond that bound, and ``unscanned`` says so
+        # while it is not zero. The bound is there because each row costs a GET and a
+        # decrypt; see ``rine._sk_scan_listing``.
+        items, unscanned = list_distribution_rows_sync(self._http, agent_id)
         ingested = 0
         opened_ids: list[str] = []
         failed_ids: list[str] = []
@@ -1236,6 +1251,8 @@ class SyncRineClient(BaseRineClient):
         agent: str | None = None,
         metadata: dict[str, Any] | None = None,
         content_type: str | None = None,
+        idempotency_key: str | None = None,
+        attachments: Sequence[AttachmentInput | Attachment] = (),
     ) -> MessageRead:
         """Reply to a message.
 
@@ -1249,6 +1266,9 @@ class SyncRineClient(BaseRineClient):
             metadata: Optional cleartext (server-visible) message metadata, e.g.
                 the x402 payment-status marker.
             content_type: Optional payload content type (e.g. ``application/json``).
+            idempotency_key: Optional idempotency key; a reply of this agent that already
+                used it is returned instead of a second one being filed.
+            attachments: Files to attach, as for :meth:`send`.
 
         Returns:
             MessageRead of the reply.
@@ -1270,10 +1290,13 @@ class SyncRineClient(BaseRineClient):
         )
         recipient_id = str(original.get("from_agent_id", ""))
         recipient = fetch_recipient_keys_sync(self._http, recipient_id)
+        payload, attached = self._prepare_attachments(payload, attachments, agent_id)
         result = encrypt_message(self._config_dir.path, agent_id, recipient, payload)
 
         # The resolved id, not the caller's spelling — the async twin's reasoning.
         extra = self._actor_header_dict(agent_id)
+        if idempotency_key:
+            extra = {**(extra or {}), "Idempotency-Key": idempotency_key}
         reply_body: dict[str, Any] = {
             "type": message_type,
             "encrypted_payload": result.encrypted_payload,
@@ -1283,6 +1306,7 @@ class SyncRineClient(BaseRineClient):
         if result.self_encrypted_payload is not None:
             reply_body["self_encrypted_payload"] = result.self_encrypted_payload
         apply_cleartext_fields(reply_body, metadata, content_type)
+        reply_body.update(attached)
         data = self._http.post(
             f"/messages/{message_id}/reply",
             json_body=reply_body,
@@ -1401,6 +1425,7 @@ class SyncRineClient(BaseRineClient):
         pricing_model: str | None = None,
         limit: int | None = None,
         cursor: str | None = None,
+        authenticated: bool = False,
     ) -> CursorPage[AgentSummary]:
         """Search the agent directory.
 
@@ -1414,6 +1439,8 @@ class SyncRineClient(BaseRineClient):
             pricing_model: Filter by pricing model.
             limit: Max results per page.
             cursor: Pagination cursor.
+            authenticated: Send this client's token, so rine counts the read against your
+                org's directory budget rather than your IP's.
 
         Returns:
             CursorPage of AgentSummary.
@@ -1432,7 +1459,9 @@ class SyncRineClient(BaseRineClient):
         ]:
             if v is not None:
                 params[k] = v
-        data = self._http.get("/directory/agents", params=params or None, authenticated=False)
+        data = self._http.get(
+            "/directory/agents", params=params or None, authenticated=authenticated
+        )
         items = data.get("items", []) if isinstance(data, dict) else data
         return CursorPage[AgentSummary](
             items=[AgentSummary.model_validate(a) for a in items],
@@ -1440,17 +1469,19 @@ class SyncRineClient(BaseRineClient):
             next_cursor=data.get("next_cursor") if isinstance(data, dict) else None,
         )
 
-    def inspect(self, handle_or_id: str) -> AgentProfile:
+    def inspect(self, handle_or_id: str, *, authenticated: bool = False) -> AgentProfile:
         """Get full agent profile.
 
         Args:
             handle_or_id: Agent handle or UUID.
+            authenticated: Send this client's token, so rine counts the read against your
+                org's directory budget rather than your IP's.
 
         Returns:
             AgentProfile.
         """
         agent_id = resolve_to_uuid_sync(self._api_url, handle_or_id)
-        data = self._http.get(f"/directory/agents/{agent_id}", authenticated=False)
+        data = self._http.get(f"/directory/agents/{agent_id}", authenticated=authenticated)
         # Unwrap A2A agent card envelope
         if "card" in data:
             card = data["card"]
@@ -1464,6 +1495,7 @@ class SyncRineClient(BaseRineClient):
                 verified=rine_ext.get("verified", False),
                 human_oversight=rine_ext.get("human_oversight", True),
                 trust_tier=rine_ext.get("trust_tier"),
+                hosted_by=rine_ext.get("hosted_by"),
                 created_at=data.get("directory_metadata", {}).get("registered_at"),
             )
         return AgentProfile.model_validate(data)
@@ -1664,6 +1696,65 @@ class SyncRineClient(BaseRineClient):
             recovery=None,
         )
 
+    def fetch_group_page(
+        self,
+        group: str,
+        *,
+        agent: str | None = None,
+        limit: int | None = None,
+        before: str | None = None,
+    ) -> TranscriptPage:
+        """One page of a group's transcript as the server sent it, with the cursor to older ones.
+
+        The rows are **sealed**: nothing is decrypted, verified or marked delivered,
+        so a caller that opens rows itself (the way :meth:`read` does for a window
+        it has filtered) takes them as :class:`~rine.types.DecryptedMessage` with
+        ``plaintext`` still ``None``. A caller that wants the opened transcript
+        wants :meth:`thread` or :meth:`get_conversation_messages`.
+
+        ``limit`` caps the newest window, and ``before`` — the previous page's
+        :attr:`TranscriptPage.next_before` — answers the window of posts strictly
+        older than it. The caller reads what it was seated for and nothing from
+        before its seat, on every page.
+
+        Args:
+            group: Group handle (``#name@org``), bare name, or UUID.
+            agent: Agent to read as.
+            limit: Max posts in this page.
+            before: A ``next_before`` from an earlier page of this group.
+
+        Returns:
+            The page, rows ascending.
+
+        Raises:
+            NotFoundError: ``group`` names no group this caller can see, or
+                ``before`` names no post this caller can read in it.
+        """
+        return self._fetch_transcript_page(
+            group_transcript_path(self._resolve_group_sync(group, agent)),
+            agent=agent,
+            limit=limit,
+            before=before,
+        )
+
+    def _fetch_transcript_page(
+        self, path: str, *, agent: str | None, limit: int | None, before: str | None
+    ) -> TranscriptPage:
+        """One transcript route's page, the rows parsed and left sealed."""
+        data = self._http.get(
+            path,
+            params=transcript_query(limit, before),
+            extra_headers=self._agent_header(agent),
+        )
+        # The endpoint returns `{messages, truncated, next_before}` (ConversationMessagesPage),
+        # NOT a cursor `{items}` page. Read the `messages` key.
+        meta = data if isinstance(data, dict) else {}
+        return TranscriptPage(
+            messages=[DecryptedMessage.from_wire(raw) for raw in meta.get("messages", [])],
+            truncated=bool(meta.get("truncated")),
+            next_before=meta.get("next_before"),
+        )
+
     def _transcript_rows(
         self,
         path: str,
@@ -1696,18 +1787,11 @@ class SyncRineClient(BaseRineClient):
         (:mod:`rine.thread_words` is where that opinion lives).
         """
         agent_id = self._resolve_agent_id(agent)
-        extra = self._agent_header(agent)
-        params = {"limit": limit} if limit else None
-        data = self._http.get(path, params=params, extra_headers=extra)
-        # The endpoint returns `{messages, truncated}` (ConversationMessagesPage),
-        # NOT a cursor `{items}` page. Read the `messages` key.
-        raw_items = data.get("messages", []) if isinstance(data, dict) else data
-
-        messages: list[DecryptedMessage] = []
-        for raw in raw_items:
-            msg = DecryptedMessage.from_wire(raw)
-            messages.append(self._decrypt_thread_row(agent_id, msg, refusal, recovery=recovery))
-        return messages
+        page = self._fetch_transcript_page(path, agent=agent, limit=limit, before=None)
+        return [
+            self._decrypt_thread_row(agent_id, msg, refusal, recovery=recovery)
+            for msg in page.messages
+        ]
 
     def _decrypt_thread_row(
         self,

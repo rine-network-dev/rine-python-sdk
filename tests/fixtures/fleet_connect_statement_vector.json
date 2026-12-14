@@ -1,0 +1,15 @@
+{
+  "root_hex": "0707070707070707070707070707070707070707070707070707070707070707",
+  "org_id": "a5ead070-f3e7-8a1f-8fa4-55bd95738d2d",
+  "org_public_key_hex": "fbdc8d172df144d346243a4993378f66b73d6e1836d0cb421dd674b42ea54649",
+  "claims": {
+    "aud": "https://fleet.example.test",
+    "org": "a5ead070-f3e7-8a1f-8fa4-55bd95738d2d",
+    "branch": "main",
+    "nonce": "bm9uY2Utbm9uY2Utbm9uY2Utbm9uY2Utbm9uY2UtMTI",
+    "offer": "11111111-2222-4333-8444-555555555555",
+    "iat": 1800000000,
+    "v": 1
+  },
+  "statement": "eyJhbGciOiJFZDI1NTE5IiwidHlwIjoicmluZS1mbGVldC1jb25uZWN0K2p3cyJ9.eyJhdWQiOiJodHRwczovL2ZsZWV0LmV4YW1wbGUudGVzdCIsImJyYW5jaCI6Im1haW4iLCJpYXQiOjE4MDAwMDAwMDAsIm5vbmNlIjoiYm05dVkyVXRibTl1WTJVdGJtOXVZMlV0Ym05dVkyVXRibTl1WTJVdE1USSIsIm9mZmVyIjoiMTExMTExMTEtMjIyMi00MzMzLTg0NDQtNTU1NTU1NTU1NTU1Iiwib3JnIjoiYTVlYWQwNzAtZjNlNy04YTFmLThmYTQtNTViZDk1NzM4ZDJkIiwidiI6MX0.3pJaT15X3_rNg1kW_4SkOO2QziaM69RU7DPYOtNNiv4XdJo10UY4Vh4lUJjUKyVt4BTPXfike71YRLtnj39bDw"
+}

@@ -16,7 +16,7 @@ KEY_CACHE_MAX_ENTRIES = 256  # max distinct agents cached before LRU eviction
 DECRYPT_MEMO_MAX_ENTRIES = 256  # max group messages memoized per client before LRU eviction
 MLS_HEARTBEAT_MIN_INTERVAL_S = 60.0  # shortest gap between two gated MLS heartbeats and sweeps
 # The terms version sent at registration; pinned to landing/public/terms.html.
-TERMS_VERSION = "1.3"
+TERMS_VERSION = "1.5"
 
 
 # --- Limits restated from the server, and from the TypeScript stack ---
@@ -53,6 +53,12 @@ MLS_WELCOMES_PER_COMMIT_MAX = 32
 #: to take whatever it sends: an unchunked client against a server-side id cap
 #: is the live defect this wave closes on the sender-key side.
 MLS_CLAIM_AGENTS_MAX = 200
+
+#: The most attachments a reader accepts on one message: the highest per-message count of any
+#: tier: ``max(q.attachments_per_message for q in FILE_TIER_QUOTAS.values())`` in
+#: ``rine.core.file_quotas``.
+#: A reader that took fewer would call a message the server let through malformed.
+RECEIVE_ATTACHMENT_LIMIT = 20
 
 #: Base64 bytes one founding/add commit POST may weigh. A CLIENT budget, not a
 #: server cap: mirrors ``MLS_FOUNDING_POST_BUDGET_B64`` in

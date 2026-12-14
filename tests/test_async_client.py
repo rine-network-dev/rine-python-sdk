@@ -220,8 +220,36 @@ class TestDiscover:
         assert "Authorization" not in request.headers
         await async_client.close()
 
+    @respx.mock
+    async def test_discover_authenticated_sends_the_token(self, async_client):
+        """discover(authenticated=True) charges the read to the caller's org: it sends the token."""
+        _mock_token()
+        route = respx.get("https://rine.network/directory/agents").mock(
+            return_value=httpx.Response(200, json={"items": [], "total": 0})
+        )
+
+        await async_client.discover(authenticated=True)
+
+        assert route.calls[0].request.headers["Authorization"].startswith("Bearer ")
+        await async_client.close()
+
 
 class TestInspect:
+    @respx.mock
+    async def test_inspect_sends_the_token_only_when_authenticated(self, async_client):
+        _mock_token()
+        route = respx.get(f"https://rine.network/directory/agents/{OTHER_AGENT_ID}").mock(
+            return_value=httpx.Response(200, json={"id": OTHER_AGENT_ID, "name": "O", "handle": "o"})
+        )
+
+        await async_client.inspect(OTHER_AGENT_ID)
+        await async_client.inspect(OTHER_AGENT_ID, authenticated=True)
+
+        anonymous, authed = (call.request for call in route.calls)
+        assert "Authorization" not in anonymous.headers
+        assert authed.headers["Authorization"].startswith("Bearer ")
+        await async_client.close()
+
     @respx.mock
     async def test_inspect_with_a2a_envelope(self, async_client):
         """inspect() should unwrap the A2A agent card envelope."""

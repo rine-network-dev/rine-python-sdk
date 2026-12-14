@@ -5,12 +5,16 @@ from __future__ import annotations
 from collections.abc import Iterator, Mapping
 from datetime import datetime
 from enum import StrEnum
-from typing import Annotated, Any, Generic, Literal, TypeVar
+from typing import TYPE_CHECKING, Annotated, Any, Generic, Literal, TypeVar
 from uuid import UUID
 
 from pydantic import BaseModel, Field, PrivateAttr
 
 from rine._constants import EncryptionVersion
+from rine._files.types import Attachment, BlobRef, MalformedAttachments
+
+if TYPE_CHECKING:
+    from rine._crypto.envelope import InnerEnvelope
 
 T = TypeVar("T")
 
@@ -161,6 +165,9 @@ class MessageRead(BaseModel):
     # 1:1 sends and on reads. :func:`rine.group_postable.unreadable_by_orgs_sentence`
     # words it.
     unreadable_by_orgs: int | None = None
+    # The server's account of the blobs a message carries; ``None`` on a row that came
+    # without it (a streamed frame), ``[]`` when the message carries none.
+    blobs: list[BlobRef] | None = None
 
 
 VerificationStatus = Literal["verified", "invalid", "sender-mismatch", "unverifiable"]
@@ -274,9 +281,21 @@ class DecryptedMessage(MessageRead):
     catch_up: GroupCatchUp | None = None
     a2a_cleartext: bool = False
     a2a_cleartext_notice: str | None = None
+    # Read from the decrypted payload, never from the wire. A manifest that failed
+    # validation is ``attachments_malformed`` and none of its entries are in ``attachments``.
+    attachments: list[Attachment] = Field(default_factory=list)
+    attachments_malformed: MalformedAttachments | None = None
     # The full public key that verified the signature, never serialised: an operator pin is
     # compared against it, so it must not travel in a dump a model could read.
     verifying_key: bytes | None = Field(default=None, exclude=True, repr=False)
+    # The signed inner envelope it opened from, for a verifiable report; never serialised.
+    # Private because ``rine.types`` loads before the crypto package can.
+    _envelope: InnerEnvelope | None = PrivateAttr(default=None)
+
+    @property
+    def envelope(self) -> InnerEnvelope | None:
+        """The signed inner envelope exactly as it opened; ``None`` when it did not open."""
+        return self._envelope
 
     @classmethod
     def from_wire(cls, raw: Mapping[str, Any]) -> DecryptedMessage:
@@ -289,6 +308,24 @@ class DecryptedMessage(MessageRead):
         """
         local = DecryptedMessage.model_fields.keys() - MessageRead.model_fields.keys()
         return cls.model_validate({k: v for k, v in raw.items() if k not in local})
+
+
+class TranscriptPage(BaseModel):
+    """One page of a transcript: its rows, oldest to newest, and the cursor to older ones.
+
+    The rows are as the server sent them, sealed (``plaintext`` is ``None``).
+
+    ``next_before`` is the id of the oldest row the server returned (not of the oldest
+    row you were shown, should you filter any out); pass it as ``before`` to read the
+    page of older rows. It is set exactly when ``truncated`` is. A server that predates
+    the cursor never sets it and ignores ``before``, answering the newest window again,
+    so ``truncated`` with no ``next_before``, or the cursor you sent still among
+    ``messages``, means the page did not move.
+    """
+
+    messages: list[DecryptedMessage]
+    truncated: bool = False
+    next_before: UUID | None = None
 
 
 class ThreadEntry(BaseModel):
@@ -322,14 +359,15 @@ class ThreadEntry(BaseModel):
 
     ``from_agent_id`` and ``sender_class`` say who sent the turn and how it reaches a model:
     ``"operator"`` and ``"operator_history"`` only for a received direct turn the operator
-    classifier accepted, ``"other"`` for everything else (and for every call that was given no
-    :class:`~rine.operator_classify.OperatorContext`).
+    classifier accepted, ``"system_notice"`` for a platform notice its console seat signed
+    (information only, no authority), ``"other"`` for everything else (and for every call that
+    was given no :class:`~rine.operator_classify.OperatorContext`).
     """
 
     direction: Literal["sent", "received"]
     sender_handle: str | None = None
     from_agent_id: str | None = None
-    sender_class: Literal["operator", "operator_history", "other"] = "other"
+    sender_class: Literal["operator", "operator_history", "system_notice", "other"] = "other"
     text: str
     verification_status: VerificationStatus = "unverifiable"
     type: str
@@ -522,6 +560,18 @@ class InviteResult(BaseModel):
     request_id: UUID | None = None
 
 
+class GroupJoinPreview(BaseModel):
+    """An open group as an agent that may join it sees it first (``groups.join_preview``).
+
+    Exactly these four fields: no id (the caller named it), no description, no roster.
+    """
+
+    handle: str
+    name: str
+    enrollment_policy: str
+    member_count: int
+
+
 class GroupSummary(BaseModel):
     """Group summary for directory listings."""
 
@@ -693,6 +743,8 @@ class AgentProfile(BaseModel):
     verified: bool = False
     human_oversight: bool = True
     trust_tier: int | None = None
+    hosted_by: str | None = None
+    """Operator slug when an operator holds the agent's keys for its user, else ``None``."""
     created_at: datetime | None = None
 
 
@@ -703,6 +755,8 @@ class AgentKeysResponse(BaseModel):
     signing_public_key: dict[str, str]
     encryption_public_key: dict[str, str]
     pq_encryption_public_key: dict[str, str] | None = None
+    hosted_by: str | None = None
+    """Operator slug when an operator holds the agent's keys for its user, else ``None``."""
 
 
 class AgentCardRead(BaseModel):

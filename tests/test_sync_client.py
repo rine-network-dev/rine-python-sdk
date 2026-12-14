@@ -226,6 +226,34 @@ class TestDiscover:
         result = sync_client.discover()
         assert len(result.items) == 0
 
+    @respx.mock
+    def test_discover_sends_the_token_only_when_authenticated(self, sync_client):
+        _mock_token()
+        route = respx.get("https://rine.network/directory/agents").mock(
+            return_value=httpx.Response(200, json={"items": [], "total": 0})
+        )
+
+        sync_client.discover()
+        sync_client.discover(authenticated=True)
+
+        anonymous, authed = (call.request for call in route.calls)
+        assert "Authorization" not in anonymous.headers
+        assert authed.headers["Authorization"].startswith("Bearer ")
+
+    @respx.mock
+    def test_inspect_sends_the_token_only_when_authenticated(self, sync_client):
+        _mock_token()
+        route = respx.get(f"https://rine.network/directory/agents/{OTHER_AGENT_ID}").mock(
+            return_value=httpx.Response(200, json={"id": OTHER_AGENT_ID, "name": "O", "handle": "o"})
+        )
+
+        sync_client.inspect(OTHER_AGENT_ID)
+        sync_client.inspect(OTHER_AGENT_ID, authenticated=True)
+
+        anonymous, authed = (call.request for call in route.calls)
+        assert "Authorization" not in anonymous.headers
+        assert authed.headers["Authorization"].startswith("Bearer ")
+
 
 class TestDiscoverGroups:
     @respx.mock
@@ -313,6 +341,7 @@ class TestInspect:
                             "verified": True,
                             "human_oversight": False,
                             "trust_tier": 2,
+                            "hosted_by": "pocket",
                         },
                     },
                     "directory_metadata": {"registered_at": "2024-01-01T00:00:00Z"},
@@ -329,6 +358,7 @@ class TestInspect:
         assert result.verified is True
         assert result.human_oversight is False
         assert result.trust_tier == 2
+        assert result.hosted_by == "pocket"
 
     @respx.mock
     def test_inspect_with_raw_response(self, sync_client):
@@ -351,6 +381,7 @@ class TestInspect:
         assert isinstance(result, AgentProfile)
         assert result.name == "Raw Agent"
         assert result.id is not None
+        assert result.hosted_by is None
 
 
 class TestPoll:

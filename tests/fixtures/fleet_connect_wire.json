@@ -1,0 +1,13 @@
+{
+  "offer": {
+    "path": "/v1/connect/offer",
+    "response": ["offer_id", "recipient_key", "nonce"]
+  },
+  "accept": {
+    "path": "/v1/connect/accept",
+    "request": ["offer_id", "org_id", "branch", "bundle", "statement"],
+    "request_optional": ["email", "name"],
+    "response": ["status", "sign_in_url", "expires_in", "org"],
+    "response_org": ["id", "slug", "name"]
+  }
+}

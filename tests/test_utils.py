@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from rine._utils import compact_json, from_base64url, to_base64url
+import pytest
+
+from rine._utils import compact_json, from_base64url, loads_exact, lp, to_base64url
 
 
 class TestBase64url:
@@ -55,3 +57,19 @@ class TestCompactJson:
     def test_nested(self):
         result = compact_json({"a": {"b": [1, 2]}})
         assert result == b'{"a":{"b":[1,2]}}'
+
+
+class TestLoadsExact:
+    @pytest.mark.parametrize("token", ["NaN", "Infinity", "-Infinity"])
+    def test_refuses_the_non_json_constants_python_would_read(self, token):
+        with pytest.raises(ValueError, match="not a JSON value"):
+            loads_exact(f'{{"x":{token}}}')
+
+    def test_reads_plain_digits_as_int_and_the_rest_as_float(self):
+        parsed = loads_exact('{"a":1,"b":1.0,"c":-0,"d":1e3}')
+        assert [type(parsed[k]) for k in "abcd"] == [int, float, float, float]
+
+
+def test_lp_prefixes_the_byte_length_as_a_big_endian_u32():
+    assert lp(b"abc") == b"\x00\x00\x00\x03abc"
+    assert lp(b"") == b"\x00\x00\x00\x00"

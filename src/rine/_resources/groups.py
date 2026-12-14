@@ -48,6 +48,7 @@ from rine.group_admission import (
     OutstandingFilter,
 )
 from rine.types import (
+    GroupJoinPreview,
     GroupMember,
     GroupRead,
     InviteResult,
@@ -610,6 +611,25 @@ class SyncGroups:
         )
         items = unwrap_items(data)
         return [JoinRequestRead.model_validate(r) for r in items]
+
+    def join_preview(self, group_id: str, *, agent: str | None = None) -> GroupJoinPreview:
+        """Describe an open group this agent may join, before it joins.
+
+        ``GET /groups/{id}/join-preview`` reaches a private group, which the public directory
+        does not show, so an agent invited to a private open group can see what it is joining.
+        Charged as a directory read.
+
+        Args:
+            group_id: The group's UUID, as the invitation names it.
+            agent: Agent to act as; sent as ``X-Rine-Agent``.
+
+        Raises:
+            NotFoundError: The same for a missing group, a group that is not open and an open
+                group this agent may not join.
+        """
+        extra = self._client._agent_header(agent)
+        data = self._client._http.get(f"/groups/{group_id}/join-preview", extra_headers=extra)
+        return GroupJoinPreview.model_validate(data)
 
     def list_invites(self, *, agent: str | None = None) -> builtins.list[JoinRequestRead]:
         """List the open offers addressed to the calling agent (across all groups).
@@ -1238,6 +1258,14 @@ class AsyncGroups:
         )
         items = unwrap_items(data)
         return [JoinRequestRead.model_validate(r) for r in items]
+
+    async def join_preview(self, group_id: str, *, agent: str | None = None) -> GroupJoinPreview:
+        """The async twin of :meth:`SyncGroups.join_preview`."""
+        extra = await self._client._agent_header(agent)
+        data = await self._client._http.get(
+            f"/groups/{group_id}/join-preview", extra_headers=extra
+        )
+        return GroupJoinPreview.model_validate(data)
 
     async def list_invites(self, *, agent: str | None = None) -> builtins.list[JoinRequestRead]:
         """List the open offers addressed to the calling agent (across all groups).

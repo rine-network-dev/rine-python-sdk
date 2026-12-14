@@ -259,7 +259,7 @@ class TestRegisterSolve:
 
         assert body["reader_public_key"]
         assert body["consent"] is True
-        assert body["terms_version"] == "1.3"
+        assert body["terms_version"] == "1.5"
 
     @respx.mock
     def test_register_when_challenge_names_terms_version_then_solve_sends_it(

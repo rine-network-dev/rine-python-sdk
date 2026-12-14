@@ -1053,14 +1053,13 @@ def with_error_body(err: _ApiErrorT, raw: object) -> _ApiErrorT:
     return err
 
 
-def raise_for_status(
+def status_error(
     status: int, detail: str, raw: object = None, retry_after: float | None = None
-) -> None:
-    """Raise the appropriate error class for an HTTP status code.
+) -> RineApiError:
+    """The error class for an HTTP status code, built and not raised.
 
-    The raised error carries ``code`` and ``body`` parsed from ``raw``: ``code`` is
-    the body's ``error`` member when it is a string, ``body`` the body when it is a
-    JSON object.
+    The error carries ``code`` and ``body`` parsed from ``raw``: ``code`` is the body's
+    ``error`` member when it is a string, ``body`` the body when it is a JSON object.
 
     Args:
         status: HTTP status code.
@@ -1068,7 +1067,7 @@ def raise_for_status(
         raw: Optional raw response body.
         retry_after: Seconds the server asked the caller to wait, for a 429.
 
-    Raises:
+    Returns:
         RineApiError: Subclass matching the status code.
     """
     err: RineApiError | None = revoked_error(status, detail, raw)
@@ -1078,7 +1077,20 @@ def raise_for_status(
         else:
             cls = _STATUS_MAP.get(status)
             err = cls(detail=detail, raw=raw) if cls else RineApiError(status, detail, raw)
-    raise with_error_body(err, raw)
+    from rine._files.file_error_map import refine_file_error
+
+    return refine_file_error(with_error_body(err, raw))
+
+
+def raise_for_status(
+    status: int, detail: str, raw: object = None, retry_after: float | None = None
+) -> None:
+    """Raise the appropriate error class for an HTTP status code (see :func:`status_error`).
+
+    Raises:
+        RineApiError: Subclass matching the status code.
+    """
+    raise status_error(status, detail, raw, retry_after)
 
 
 _REVOKED_TEXT = {

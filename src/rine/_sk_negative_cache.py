@@ -101,6 +101,19 @@ class SenderKeyNegativeCache:
             ]:
                 del self._expiries[entry]
 
+    def clear_agent(self, agent_id: str) -> None:
+        """Forget every entry recorded for this agent, whichever group or sender it names.
+
+        For a host that rebuilds an agent's local state between calls: a miss
+        recorded against the state it threw away says nothing about the state
+        it restores, and would otherwise stay the answer for up to
+        :data:`NEGATIVE_TTL_SECONDS`.
+        """
+        agent = agent_id.lower()
+        with self._lock:
+            for entry in [e for e in self._expiries if e.agent_id == agent]:
+                del self._expiries[entry]
+
 
 #: The process-wide cache both clients share.
 SENDER_KEY_NEGATIVE_CACHE = SenderKeyNegativeCache()

@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 from rine.control_frames import (
     OPERATOR_CONTENT_NOTICE,
     OPERATOR_HISTORY_NOTICE,
+    SYSTEM_NOTICE_CONTENT_NOTICE,
     UNTRUSTED_CONTENT_NOTICE,
 )
 from rine.operator_statement import strip_operator_statement
@@ -26,6 +27,7 @@ if TYPE_CHECKING:
 _NOTICES: dict[str, str] = {
     "operator": OPERATOR_CONTENT_NOTICE,
     "operator_history": OPERATOR_HISTORY_NOTICE,
+    "system_notice": SYSTEM_NOTICE_CONTENT_NOTICE,
     "other": UNTRUSTED_CONTENT_NOTICE,
 }
 

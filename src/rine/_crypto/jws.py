@@ -42,6 +42,7 @@ class JwsTyp(StrEnum):
     ASSERTION = "rine-assertion+jwt"
     REGISTER_POP = "rine-register-pop+jws"
     SPEND_POLICY = "rine-spend-policy+jws"
+    FLEET_CONNECT = "rine-fleet-connect+jws"
 
 
 #: A restricted-JCS object: string keys mapped to strings or integers.

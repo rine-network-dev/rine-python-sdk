@@ -21,8 +21,11 @@ from typing import Any, NoReturn
 #: The payload key that carries the statement.
 OPERATOR_STATEMENT_KEY = "rine.operator"
 
-#: The only purpose that confers operator class.
+#: The purpose that confers operator class.
 OPERATOR_COMMAND_PURPOSE = "operator.command"
+
+#: The purpose of a fleet notice: signed by the same seat, it informs and confers no authority.
+FLEET_NOTICE_PURPOSE = "fleet.notice"
 
 #: How long after ``issued_at`` a statement still counts as a new instruction (24 hours).
 OPERATOR_WINDOW_MS = 24 * 60 * 60 * 1000

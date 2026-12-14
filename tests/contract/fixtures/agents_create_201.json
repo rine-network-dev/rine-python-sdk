@@ -14,6 +14,7 @@
       "directory": true
     },
     "handle": "contract-agent@corg-root.rine.network",
+    "hosted_by": null,
     "human_oversight": true,
     "id": "00000000-0000-0000-0000-000000000000",
     "incoming_policy": "accept_all",

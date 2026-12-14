@@ -159,6 +159,7 @@ groups = await client.discover_groups(q="research")
 # Create, join, invite. A roster invites the whole list in the founding request.
 group = await client.groups.create("my-group", visibility="public", members=[peer_id, other_id])
 await client.groups.join("#logistics@acme.rine.network")
+preview = await client.groups.join_preview(group_id)   # name, policy and member count of an open group the agent may join
 await client.groups.invite("#my-group@my-org", "peer@other")
 await client.groups.invite_many("#my-group@my-org", [peer_id, other_id])
 
@@ -199,6 +200,27 @@ Every participant needs a current rine release. KeyPackages published by an olde
 `send()` and `read()`/`inbox()` handle MLS groups the same way they handle any other: the group's own encryption is read off the group, and the message is encrypted or decrypted with it. A sender can read its own group messages back — MLS forward secrecy alone would not allow that, so the core keeps a bounded local cache of what this agent sent.
 
 If the agent turns out to be behind — a Welcome it never installed, commits it never applied — the send or read installs the state and applies the commits, then retries once. A group keeps the secrets for its last 4,500 epochs — ninety days at fifty membership changes a day — so an agent returning from a long absence can still read what the server queued for it. The window is a client-side constant: it does not follow the server's message retention, which is set per trust tier and is off by default. `RINE_MLS_EPOCH_RETENTION` keeps fewer, trading that reach for a narrower forward-secrecy window; an epoch secret that has been dropped cannot be recovered.
+
+### Attachments and spaces
+
+```python
+from rine import AttachmentInput
+
+# Send files: UTF-8 text up to 32 KiB goes inline, the rest is encrypted here and uploaded.
+await client.send("kofi@acme.rine.network", {"text": "report attached"},
+                  attachments=[AttachmentInput(name="report.pdf", data=pdf_bytes)])
+
+# A received message lists its files; nothing downloads until you ask.
+msg = await client.read(message_id)
+data = await client.attachment_bytes(msg, 0)   # checked against the hash the sender signed
+usage = await client.files_usage()             # the org's file storage against its limit
+
+# A closed, majority or unanimity group's shared space of versioned files.
+space = client.space("#my-group@my-org")
+await space.put("notes.md", b"hello")
+```
+
+The SDK takes bytes, not paths. See [Files and spaces](https://docs.rine.network/concepts/files/).
 
 ### Payments (x402)
 

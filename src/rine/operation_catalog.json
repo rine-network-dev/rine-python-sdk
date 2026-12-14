@@ -74,6 +74,10 @@
     },
     {
       "method": "GET",
+      "template": "/org/blobs/{blob_id}"
+    },
+    {
+      "method": "GET",
       "template": "/org/conversations"
     },
     {
@@ -137,6 +141,14 @@
       "template": "/org/exposure"
     },
     {
+      "method": "GET",
+      "template": "/org/files"
+    },
+    {
+      "method": "GET",
+      "template": "/org/files/changes"
+    },
+    {
       "method": "POST",
       "template": "/org/freeze"
     },
@@ -171,6 +183,30 @@
     {
       "method": "GET",
       "template": "/org/quotas"
+    },
+    {
+      "method": "GET",
+      "template": "/org/spaces"
+    },
+    {
+      "method": "GET",
+      "template": "/org/spaces/{space_id}/entries"
+    },
+    {
+      "method": "GET",
+      "template": "/org/spaces/{space_id}/entries/{entry_id}"
+    },
+    {
+      "method": "GET",
+      "template": "/org/spaces/{space_id}/keys"
+    },
+    {
+      "method": "POST",
+      "template": "/org/spaces/{space_id}/prune"
+    },
+    {
+      "method": "POST",
+      "template": "/org/spaces/{space_id}/purge"
     },
     {
       "method": "GET",
@@ -375,6 +411,30 @@
       "tier": "agent"
     },
     {
+      "cli": "attachments ls",
+      "id": "AttachmentList",
+      "mcp": null,
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "report",
+      "id": "AttachmentReport",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "attachments save",
+      "id": "AttachmentSave",
+      "mcp": "rine_attachment_save",
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
       "cli": "status",
       "id": "AuthStatus",
       "mcp": null,
@@ -409,7 +469,7 @@
     {
       "cli": "discover categories",
       "id": "DiscoverCategories",
-      "mcp": null,
+      "mcp": "rine_discover_categories",
       "risk": "read",
       "sdk_admin_py": null,
       "tier": "agent"
@@ -445,6 +505,30 @@
       "risk": "read",
       "sdk_admin_py": null,
       "tier": "agent"
+    },
+    {
+      "cli": "files ls",
+      "id": "FilesList",
+      "mcp": null,
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "files usage",
+      "id": "FilesUsage",
+      "mcp": "rine_files_usage",
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "fleet connect",
+      "id": "FleetConnect",
+      "mcp": "rine_fleet_connect",
+      "risk": "outward",
+      "sdk_admin_py": null,
+      "tier": "admin"
     },
     {
       "cli": "fulfill",
@@ -553,7 +637,7 @@
     {
       "cli": "group resume-admission",
       "id": "GroupResumeAdmission",
-      "mcp": null,
+      "mcp": "rine_group_resume_admission",
       "risk": "self-write",
       "sdk_admin_py": null,
       "tier": "agent"
@@ -839,10 +923,26 @@
       "tier": "admin"
     },
     {
+      "cli": "org delegate adopt",
+      "id": "OrgDelegateAdopt",
+      "mcp": null,
+      "risk": "self-write",
+      "sdk_admin_py": null,
+      "tier": "admin"
+    },
+    {
       "cli": "org delegate create",
       "id": "OrgDelegateCreate",
       "mcp": null,
       "risk": "outward",
+      "sdk_admin_py": null,
+      "tier": "admin"
+    },
+    {
+      "cli": "org delegate keygen",
+      "id": "OrgDelegateKeygen",
+      "mcp": null,
+      "risk": "self-write",
       "sdk_admin_py": null,
       "tier": "admin"
     },
@@ -1071,6 +1171,86 @@
       "tier": "agent"
     },
     {
+      "cli": "space create",
+      "id": "SpaceCreate",
+      "mcp": "rine_space_create",
+      "risk": "outward",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "space get",
+      "id": "SpaceGet",
+      "mcp": "rine_space_get",
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "space ls",
+      "id": "SpaceList",
+      "mcp": "rine_space_ls",
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "space log",
+      "id": "SpaceLog",
+      "mcp": "rine_space_log",
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "space prune",
+      "id": "SpacePrune",
+      "mcp": "rine_space_prune",
+      "risk": "irreversible",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "space purge",
+      "id": "SpacePurge",
+      "mcp": "rine_space_purge",
+      "risk": "irreversible",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "space put",
+      "id": "SpacePut",
+      "mcp": "rine_space_put",
+      "risk": "outward",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "space rm",
+      "id": "SpaceRemove",
+      "mcp": "rine_space_rm",
+      "risk": "outward",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "space restore",
+      "id": "SpaceRestore",
+      "mcp": "rine_space_restore",
+      "risk": "outward",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
+      "cli": "space usage",
+      "id": "SpaceUsage",
+      "mcp": "rine_space_usage",
+      "risk": "read",
+      "sdk_admin_py": null,
+      "tier": "agent"
+    },
+    {
       "cli": "tui",
       "id": "Tui",
       "mcp": null,
@@ -1190,6 +1370,10 @@
     },
     {
       "method": "GET",
+      "template": "/org/blobs/{blob_id}"
+    },
+    {
+      "method": "GET",
       "template": "/org/counterparties"
     },
     {
@@ -1218,6 +1402,14 @@
     },
     {
       "method": "GET",
+      "template": "/org/files"
+    },
+    {
+      "method": "GET",
+      "template": "/org/files/changes"
+    },
+    {
+      "method": "GET",
       "template": "/org/log-settings"
     },
     {
@@ -1231,6 +1423,22 @@
     {
       "method": "GET",
       "template": "/org/policy/preview"
+    },
+    {
+      "method": "GET",
+      "template": "/org/spaces"
+    },
+    {
+      "method": "GET",
+      "template": "/org/spaces/{space_id}/entries"
+    },
+    {
+      "method": "GET",
+      "template": "/org/spaces/{space_id}/entries/{entry_id}"
+    },
+    {
+      "method": "GET",
+      "template": "/org/spaces/{space_id}/keys"
     },
     {
       "method": "GET",

@@ -11,6 +11,11 @@ path so the two cannot disagree. A message is operator class only when all six h
 5. ``issued_at`` is inside the window and not more than five minutes ahead;
 6. the ledger has not seen the nonce on a different row or ciphertext.
 
+A row that passes the same checks with the signed purpose ``fleet.notice`` is ``system_notice``
+instead: a platform notice its seat signed, which informs and has no authority, so it has no
+"history" twin and its outcomes (``new``, ``redelivered``, ``already_rendered``,
+``context_only``, ``expired``) all keep their reason under that one class.
+
 Every input is required. A pin that is absent is an explicit ``None``, so a missing value can
 never compare equal to a missing value. Twin of ``rine-core/src/operator-classify.ts``.
 """
@@ -26,6 +31,7 @@ from rine._crypto._sender_verdict import sender_matches
 from rine._operator_ledger import LedgerEntry, LedgerLoc, update_ledger
 from rine.operator_pin import pin_matches_key, pin_matches_sender
 from rine.operator_statement import (
+    FLEET_NOTICE_PURPOSE,
     OPERATOR_COMMAND_PURPOSE,
     OPERATOR_FUTURE_SKEW_MS,
     OPERATOR_WINDOW_MS,
@@ -38,8 +44,9 @@ if TYPE_CHECKING:
     from rine._crypto.message import DecryptResult
     from rine.operator_pin import OperatorPin
 
-#: How a message reaches a model: as the operator's word, as the operator's past word, or as data.
-SenderClass = Literal["operator", "operator_history", "other"]
+#: How a message reaches a model: as the operator's word, as the operator's past word, as a
+#: signed platform notice (information, no authority), or as data.
+SenderClass = Literal["operator", "operator_history", "system_notice", "other"]
 
 #: Why a row got its class: the condition that failed, or how it passed.
 ClassReason = Literal[
@@ -159,16 +166,17 @@ def classify_operator_row(ctx: OperatorContext, row: OperatorRowInput) -> Operat
     statement = parse_operator_statement(result.plaintext)
     if statement is None:
         return OperatorVerdict("other", "no_statement")
-    if statement.purpose != OPERATOR_COMMAND_PURPOSE:
+    if statement.purpose not in (OPERATOR_COMMAND_PURPOSE, FLEET_NOTICE_PURPOSE):
         return OperatorVerdict("other", "wrong_purpose")
     if not sender_matches(statement.agent, ctx.self_agent_id):
         return OperatorVerdict("other", "wrong_recipient")
     now = ctx.now()
     if statement.issued_at_ms > now + OPERATOR_FUTURE_SKEW_MS:
         return OperatorVerdict("other", "future")
+    is_notice = statement.purpose == FLEET_NOTICE_PURPOSE
     context_only = bool(row.context_only)
     if not context_only and now - statement.issued_at_ms > OPERATOR_WINDOW_MS:
-        return OperatorVerdict("operator_history", "expired")
+        return OperatorVerdict("system_notice" if is_notice else "operator_history", "expired")
     loc = LedgerLoc(ctx.config_dir, ctx.self_agent_id)
     try:
         # A context row still goes through the ledger, so its nonce is spent: the same
@@ -181,7 +189,10 @@ def classify_operator_row(ctx: OperatorContext, row: OperatorRowInput) -> Operat
             ),
         )
         if context_only and decided.sender_class == "operator":
-            return OperatorVerdict("operator_history", "context_only")
+            decided = OperatorVerdict("operator_history", "context_only")
+        # A signed notice has no authority: whatever the ledger decided, it is never operator class.
+        if is_notice and decided.sender_class != "other":
+            return OperatorVerdict("system_notice", decided.reason)
         return decided
     except Exception as err:  # noqa: BLE001 - any ledger failure must fail closed to data
         ctx.warn(f"operator ledger unavailable, treating the row as data: {err}")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import os
 import threading
@@ -246,6 +247,18 @@ class ApiCaller:
 def api(request, sync_client, async_client):
     """Run a test once against the sync client and once against the async one."""
     return ApiCaller(sync_client if request.param == "sync" else async_client)
+
+
+@pytest.fixture(params=["sync", "async"])
+def call(request, sync_client, async_client):
+    """Call a client method the same way on the sync client and on the async one."""
+    client = sync_client if request.param == "sync" else async_client
+
+    async def invoke(method: str, *args, **kwargs):
+        result = getattr(client, method)(*args, **kwargs)
+        return await result if inspect.isawaitable(result) else result
+
+    return invoke
 
 
 @pytest.fixture

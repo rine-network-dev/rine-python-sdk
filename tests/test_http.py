@@ -18,7 +18,16 @@ from rine._http import (
     _parse_error_detail,
 )
 from rine._principal import agent_principal
-from rine.errors import AuthenticationError, NotFoundError, RateLimitError
+from rine.errors import (
+    APIConnectionError,
+    APITimeoutError,
+    AuthenticationError,
+    InternalServerError,
+    NotFoundError,
+    RateLimitError,
+    RineApiError,
+    ServiceUnavailableError,
+)
 from rine.testing import WORLD, write_agent_identity
 
 API_URL = "https://rine.network"
@@ -33,6 +42,9 @@ def _signer(agent_id: str) -> Signer:
 def _posted_form(request: httpx.Request) -> dict[str, str]:
     """The urlencoded token form a request carried."""
     return dict(httpx.QueryParams(request.content.decode()))
+
+
+_OK = httpx.Response(200, json={"access_token": "tok", "expires_in": 900})
 
 
 def _assertion_claims(form: dict[str, str], agent_id: str) -> dict[str, str | int]:
@@ -124,6 +136,97 @@ class TestFetchOauthToken:
             _assertion_claims(_posted_form(call.request), agent_id)["jti"] for call in route.calls
         ]
         assert jtis[0] != jtis[1]
+
+
+@pytest.fixture(params=["sync", "async"])
+def fetch(request, agent_id):
+    """The token fetch of the sync or the async path, with no jitter wait between attempts."""
+
+    async def run() -> tuple[str, int]:
+        signer = _signer(agent_id)
+        if request.param == "sync":
+            with httpx.Client() as http:
+                return _fetch_oauth_token(http, API_URL, signer, rng=lambda: 0.0)
+        async with httpx.AsyncClient() as http:
+            return await _fetch_oauth_token_async(http, API_URL, signer, rng=lambda: 0.0)
+
+    return run
+
+
+class TestFetchOauthTokenServerFailure:
+    @respx.mock
+    async def test_fetch_oauth_token_when_a_502_precedes_success_then_retries_with_a_fresh_jti(
+        self, fetch, agent_id
+    ):
+        route = respx.post(TOKEN_URL).mock(
+            side_effect=[httpx.Response(502, text="Bad Gateway"), _OK]
+        )
+
+        token, _ = await fetch()
+
+        assert token == "tok"
+        jtis = [
+            _assertion_claims(_posted_form(call.request), agent_id)["jti"] for call in route.calls
+        ]
+        assert len(jtis) == 2
+        assert jtis[0] != jtis[1]
+
+    @pytest.mark.parametrize(
+        ("status", "error"),
+        [(500, InternalServerError), (502, RineApiError), (503, ServiceUnavailableError)],
+    )
+    @respx.mock
+    async def test_fetch_oauth_token_when_every_attempt_is_a_5xx_then_raises_the_status_error(
+        self, fetch, status, error
+    ):
+        route = respx.post(TOKEN_URL).mock(return_value=httpx.Response(status, text="down"))
+
+        with pytest.raises(error) as caught:
+            await fetch()
+
+        assert not isinstance(caught.value, AuthenticationError)
+        assert caught.value.status == status
+        assert len(route.calls) == 3
+
+    @respx.mock
+    async def test_fetch_oauth_token_when_a_401_refuses_then_fails_fast_as_authentication(
+        self, fetch
+    ):
+        route = respx.post(TOKEN_URL).mock(
+            return_value=httpx.Response(401, json={"error": "invalid_client"})
+        )
+
+        with pytest.raises(AuthenticationError):
+            await fetch()
+
+        assert len(route.calls) == 1
+
+    @respx.mock
+    async def test_fetch_oauth_token_when_the_connection_resets_then_retries(self, fetch):
+        route = respx.post(TOKEN_URL).mock(side_effect=[httpx.ReadError("reset"), _OK])
+
+        token, _ = await fetch()
+
+        assert token == "tok"
+        assert len(route.calls) == 2
+
+    @respx.mock
+    async def test_fetch_oauth_token_when_every_attempt_times_out_then_raises_timeout(self, fetch):
+        route = respx.post(TOKEN_URL).mock(side_effect=httpx.ReadTimeout("slow"))
+
+        with pytest.raises(APITimeoutError):
+            await fetch()
+
+        assert len(route.calls) == 3
+
+    @respx.mock
+    async def test_fetch_oauth_token_when_every_attempt_cannot_connect_then_raises_connection(
+        self, fetch
+    ):
+        respx.post(TOKEN_URL).mock(side_effect=httpx.ConnectError("refused"))
+
+        with pytest.raises(APIConnectionError):
+            await fetch()
 
 
 class TestFetchOauthTokenRefusal:

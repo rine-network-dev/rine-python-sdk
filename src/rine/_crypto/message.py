@@ -7,7 +7,6 @@ encryption, then hands each decrypted envelope to
 
 from __future__ import annotations
 
-import json
 from typing import TYPE_CHECKING, Any
 
 from rine._constants import EncryptionVersion
@@ -43,13 +42,14 @@ from rine._crypto.sender_keys_store import (
     with_sender_key_states_sync,
 )
 from rine._crypto.sign import GroupSig, MessageSig, sign_message
-from rine._utils import from_base64url, to_base64url
+from rine._utils import compact_json, from_base64url, to_base64url
 from rine.errors import UnpersistedSenderKeyStateError
 
 if TYPE_CHECKING:
     from datetime import datetime
 
     from rine._crypto.certs import VerifiedAgentKeys
+    from rine._crypto.envelope import InnerEnvelope
     from rine._http import AsyncHttpClient, SyncHttpClient
     from rine._mls.sync import MlsSyncResult
     from rine.types import SenderKeyChange, VerificationStatus
@@ -110,10 +110,14 @@ class DecryptResult:
     (:data:`~rine._mls.catchup.MLS_CATCHUP_MIN_INTERVAL_S`), it failed, or this
     was never an MLS read — so ``None`` is "nothing was done", never "you are
     current".
+
+    ``envelope`` is the signed inner envelope exactly as it opened, kept so a verifiable report can
+    carry the bytes the sender signed. ``None`` only on a result rebuilt from a read message.
     """
 
     __slots__ = (
         "catch_up",
+        "envelope",
         "key_changed",
         "plaintext",
         "sender_kid",
@@ -131,8 +135,11 @@ class DecryptResult:
         verifying_key: bytes | None,
         key_changed: SenderKeyChange | None = None,
         catch_up: MlsSyncResult | None = None,
+        *,
+        envelope: InnerEnvelope | None = None,
     ) -> None:
         self.plaintext = plaintext
+        self.envelope = envelope
         self.sender_kid = sender_kid
         self.verified = verified
         self.verification_status = verification_status
@@ -156,6 +163,7 @@ class DecryptResult:
             self.verification_status,
             self.verifying_key,
             self.key_changed,
+            envelope=self.envelope,
         )
 
 
@@ -180,7 +188,7 @@ def encrypt_message(
         sender can self-read its own message later.
     """
     keys = load_agent_keys(config_dir, sender_agent_id)
-    plaintext = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    plaintext = compact_json(payload)
     kid = make_kid(sender_agent_id, keys.key_gen)
     signature = sign_message(keys.signing.private_key, MessageSig(recipient.agent_id), plaintext)
     envelope = encode_envelope(kid, signature, plaintext)
@@ -252,6 +260,7 @@ def decrypt_message_sync(
         verification.verification_status,
         verification.verifying_key,
         verification.key_changed,
+        envelope=decoded,
     )
 
 
@@ -314,6 +323,7 @@ async def decrypt_message_async(
         verification.verification_status,
         verification.verifying_key,
         verification.key_changed,
+        envelope=decoded,
     )
 
 
@@ -339,7 +349,7 @@ def encrypt_group_message(
         Tuple of (EncryptResult, updated SenderKeyState).
     """
     keys = load_agent_keys(config_dir, sender_agent_id)
-    plaintext = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    plaintext = compact_json(payload)
     kid = make_kid(sender_agent_id, keys.key_gen)
 
     # Pre-derive message key for self-read cache
@@ -565,6 +575,7 @@ def _group_result(decoded: Any, verification: Any) -> DecryptResult:
         verification.verification_status,
         verification.verifying_key,
         verification.key_changed,
+        envelope=decoded,
     )
 
 

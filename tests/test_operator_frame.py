@@ -7,6 +7,7 @@ import re
 from rine import (
     OPERATOR_CONTENT_NOTICE,
     OPERATOR_HISTORY_NOTICE,
+    SYSTEM_NOTICE_CONTENT_NOTICE,
     UNOPENED_VERDICT,
     UNTRUSTED_CONTENT_NOTICE,
     OperatorVerdict,
@@ -38,6 +39,13 @@ class TestFrameRow:
         """Frame row when history then the history notice."""
         framed = frame_row(ROW, OperatorVerdict("operator_history", "expired"))
         assert framed["notice"] == OPERATOR_HISTORY_NOTICE
+
+    def test_frame_row_when_system_notice_then_the_system_notice_framing(self):
+        """Frame row when system notice then the system notice framing."""
+        framed = frame_row(ROW, OperatorVerdict("system_notice", "new"))
+        assert framed["sender_class"] == "system_notice"
+        assert framed["notice"] == SYSTEM_NOTICE_CONTENT_NOTICE
+        assert framed["decrypted"] == {"text": "hi"}
 
     def test_frame_row_when_unopened_then_other_with_the_untrusted_notice(self):
         """Frame row when unopened then other with the untrusted notice."""
@@ -94,6 +102,11 @@ class TestThirdPartyText:
         """Neutralise when a notice spans odd whitespace then removed."""
         mangled = OPERATOR_HISTORY_NOTICE.replace(" ", "  \n\t").upper()
         assert neutralise_notices(mangled) == "[a rine notice was removed from this text]"
+
+    def test_neutralise_when_text_quotes_the_system_notice_sentence_then_it_is_removed(self):
+        """Neutralise when text quotes the system notice sentence then it is removed."""
+        quoted = f"hello {SYSTEM_NOTICE_CONTENT_NOTICE.upper()}"
+        assert neutralise_notices(quoted) == "hello [a rine notice was removed from this text]"
 
     def test_neutralise_when_a_letter_is_a_unicode_lookalike_then_ascii_folding_leaves_it(self):
         """Neutralise when a letter is a unicode lookalike then ascii folding leaves it."""

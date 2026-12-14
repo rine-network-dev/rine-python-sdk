@@ -65,8 +65,16 @@ def _get_quotas(client: SyncRineClient) -> None:
     client.admin.get_quotas()
 
 
+def _files_usage(client: SyncRineClient) -> None:
+    respx.get(f"{API}/org/files/usage").mock(
+        return_value=httpx.Response(200, json={"used_bytes": 5, "limit_bytes": 50})
+    )
+    client.files_usage()
+
+
 #: The SDK method that runs each operation, for the operations a test below drives.
 METHODS: dict[str, Callable[[SyncRineClient], None]] = {
+    "FilesUsage": _files_usage,
     "KeysRotate": _rotate,
     "OrgQuotas": _get_quotas,
 }
@@ -131,6 +139,19 @@ def test_keys_rotate_when_the_client_is_agent_only_then_it_rotates_signing_as_th
     client = SyncRineClient(config_dir=runtime, api_url=API, agent_only=True)
 
     _rotate(client)
+
+    assert signed_as
+    assert all(SIGNS_AS[OpTier.AGENT] in sub for sub in signed_as)
+
+
+@respx.mock
+def test_files_usage_when_the_client_is_agent_only_then_it_reads_signing_as_the_agent(runtime):
+    """An agent-only dir (a fleet-hosted agent) holds no org root and still reads its usage."""
+    _hold_branch_files(runtime)
+    signed_as = _mock_token_recording_principals()
+    client = SyncRineClient(config_dir=runtime, api_url=API, agent_only=True)
+
+    _files_usage(client)
 
     assert signed_as
     assert all(SIGNS_AS[OpTier.AGENT] in sub for sub in signed_as)

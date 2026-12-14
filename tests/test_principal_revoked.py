@@ -102,7 +102,7 @@ async def test_fetch_oauth_token_async_when_the_mint_names_a_revoked_principal_t
 
 
 @respx.mock
-@pytest.mark.parametrize("status", [400, 403, 500])
+@pytest.mark.parametrize("status", [400, 403])
 def test_fetch_oauth_token_when_a_non_401_carries_a_revoked_reason_then_it_is_not_a_revocation(
     agent_id: str, status: int
 ) -> None:

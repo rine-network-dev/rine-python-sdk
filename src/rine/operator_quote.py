@@ -18,6 +18,7 @@ import secrets
 from rine.control_frames import (
     OPERATOR_CONTENT_NOTICE,
     OPERATOR_HISTORY_NOTICE,
+    SYSTEM_NOTICE_CONTENT_NOTICE,
     UNTRUSTED_CONTENT_NOTICE,
 )
 
@@ -59,7 +60,12 @@ def _pattern_for(notice: str) -> re.Pattern[str]:
 
 _NOTICE_PATTERNS = tuple(
     _pattern_for(notice)
-    for notice in (UNTRUSTED_CONTENT_NOTICE, OPERATOR_CONTENT_NOTICE, OPERATOR_HISTORY_NOTICE)
+    for notice in (
+        UNTRUSTED_CONTENT_NOTICE,
+        OPERATOR_CONTENT_NOTICE,
+        OPERATOR_HISTORY_NOTICE,
+        SYSTEM_NOTICE_CONTENT_NOTICE,
+    )
 )
 
 

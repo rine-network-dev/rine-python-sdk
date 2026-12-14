@@ -135,6 +135,19 @@ class TestTheCacheItself:
         assert cache.is_cached(other_sender)
         assert cache.is_cached(other_agent)
 
+    def test_clear_agent_when_called_then_every_entry_of_that_agent_is_forgotten(self) -> None:
+        cache = SenderKeyNegativeCache(FakeClock())
+        other_group = _entry(group_id="99999999-bbbb-cccc-dddd-eeeeeeeeeeee")
+        other_sender = _entry(sender_agent_id="99999999-bbbb-cccc-dddd-eeeeeeeeeeee")
+        other_agent = _entry(agent_id="99999999-1111-2222-3333-444444444444")
+        for key in (_entry(), other_group, other_sender, other_agent):
+            cache.record_missing(key)
+
+        cache.clear_agent(AGENT.upper())
+
+        assert not any(cache.is_cached(k) for k in (_entry(), other_group, other_sender))
+        assert cache.is_cached(other_agent)
+
     def test_the_cache_when_hammered_from_threads_then_it_stays_consistent(self) -> None:
         cache = SenderKeyNegativeCache(FakeClock())
         failures: list[BaseException] = []
@@ -316,6 +329,18 @@ class TestTheEntryEndsWhenSomethingCouldHaveChanged:
         sync_client._self_heal_group_decrypt(agent_id, _row("m1"), _missing())
 
         SENDER_KEY_NEGATIVE_CACHE.clear_sender(agent_id, SENDER)
+        sync_client._self_heal_group_decrypt(agent_id, _row("m2"), _missing())
+
+        assert len(scans) == 2
+
+    def test_clear_agent_when_a_host_rebuilds_the_agents_state_then_the_next_read_scans(
+        self, sync_client, agent_id
+    ) -> None:
+        scans: list[str] = []
+        _wire_sync(sync_client, scans)
+        sync_client._self_heal_group_decrypt(agent_id, _row("m1"), _missing())
+
+        SENDER_KEY_NEGATIVE_CACHE.clear_agent(agent_id)
         sync_client._self_heal_group_decrypt(agent_id, _row("m2"), _missing())
 
         assert len(scans) == 2

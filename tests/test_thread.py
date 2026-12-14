@@ -531,6 +531,14 @@ class TestRenderTextContentType:
 
         assert render_text('{"text":"hi"}', "text/plain") == '{"text":"hi"}'
 
+    def test_payload_without_text_drops_the_attachment_manifest(self):
+        """A text-less payload never renders the manifest, whose entries hold content keys."""
+        from rine._thread import render_text
+
+        body = '{"kind":"note","attachments":[{"key":"content-key"}]}'
+
+        assert render_text(body, "application/json") == '{"kind":"note"}'
+
 
 class TestThreadCatchUp:
     """A transcript row keeps the catch-up its read ran, as the read path reports it."""

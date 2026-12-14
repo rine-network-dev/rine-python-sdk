@@ -13,7 +13,6 @@ latch — which is what lets one key serve joining, sending and reading.
 
 from __future__ import annotations
 
-import json
 from typing import TYPE_CHECKING, Any
 
 from rine._constants import EncryptionVersion
@@ -41,7 +40,7 @@ from rine._mls.heartbeat import MlsActor
 from rine._mls.join import install_mls_state
 from rine._mls.prior_epoch import admit_prior_epoch_sender
 from rine._mls.sync import MlsSyncResult, sync_mls_group
-from rine._utils import from_base64url, to_base64url
+from rine._utils import compact_json, from_base64url, to_base64url
 from rine.errors import CryptoError, EscrowGapError
 
 if TYPE_CHECKING:
@@ -191,7 +190,7 @@ def _encrypt(
         drain_escrow(actor, group_id, mls)
         escrow_fp = to_base64url(escrow_fp_for(actor, group_id, mls))
     keys = load_agent_keys(config_dir, agent_id)
-    plaintext = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    plaintext = compact_json(payload)
     kid = make_kid(agent_id, keys.key_gen)
     signature = sign_message(keys.signing.private_key, GroupSig(str(group.id)), plaintext)
     envelope = encode_envelope(kid, signature, plaintext)
@@ -293,6 +292,7 @@ def _authenticate(
         verification.verification_status,
         verification.verifying_key,
         verification.key_changed,
+        envelope=envelope,
     )
 
 

@@ -129,6 +129,16 @@ class TestRoundTrip:
         compact = sign_jws(JwsTyp.BRANCH_CERT, payload, seed)
         assert verify_jws(compact, public_key, JwsTyp.BRANCH_CERT) == payload
 
+    def test_fleet_connect_statement_round_trips_and_is_bound_to_its_typ(self) -> None:
+        """The fleet-connect statement verifies under its own typ and under no other."""
+        private_key = Ed25519PrivateKey.generate()
+        public_key = private_key.public_key().public_bytes_raw()
+        claims = {"aud": "https://fleet.test", "iat": 1790000000, "offer": "o", "v": 1}
+        compact = sign_jws(JwsTyp.FLEET_CONNECT, claims, private_key.private_bytes_raw())
+        assert verify_jws(compact, public_key, JwsTyp.FLEET_CONNECT) == claims
+        with pytest.raises(JwsError):
+            verify_jws(compact, public_key, JwsTyp.BRANCH_CERT)
+
 
 class TestNegatives:
     """Every JWS-level negative is refused with a ``JwsError``."""

@@ -143,9 +143,9 @@ GroupEncryption = Literal[
 #:   the send path mints and fans out sender keys for it, and it carries
 #:   messages. What it has not got is the MLS it was created for.
 #:
-#: It names no verb and no group. No verb, because six agent surfaces have none
-#: that founds a group — :data:`UnfoundedGroupRepair` is where a surface that HAS
-#: one says so. No group, because it is appended to a sentence that already
+#: It names no verb and no group. No verb, because every surface spells the
+#: founding verb its own way — :data:`UnfoundedGroupRepair` is where a surface
+#: says which. No group, because it is appended to a sentence that already
 #: named one — the shape the eviction sentence already uses: a second identifier
 #: in the same answer is what makes two stacks' output differ.
 MLS_NEVER_FOUNDED_NOTE = (
@@ -487,6 +487,9 @@ MLS_INIT_IN_FLIGHT_SYNC = (
 #:   holding this client is exactly the caller who has that method.
 #: * ``tool-group-reclaim`` — ``rine_group_reclaim``, which wraps that method on
 #:   ``rine-crewai``, ``rine-langchain`` and ``rine-hermes``.
+#: * ``tool-group-resume-admission`` — ``rine_group_resume_admission``, the
+#:   founding verb of the TypeScript MCP server and OpenClaw plugin. No Python
+#:   surface passes it; it is here because the two stacks hold one closed set.
 #: * ``none`` — a surface whose nearest verb refuses instead of founding.
 #:
 #: A value rather than a caller-supplied string, so the clauses live beside the
@@ -496,6 +499,7 @@ UnfoundedGroupRepair = Literal[
     "cli-resume-admission",
     "sdk-resume-admission",
     "tool-group-reclaim",
+    "tool-group-resume-admission",
     "none",
 ]
 
@@ -515,6 +519,7 @@ _REPAIR_VERBS: dict[UnfoundedGroupRepair, str | None] = {
     "cli-resume-admission": "rine group resume-admission",
     "sdk-resume-admission": "resume_admission()",
     "tool-group-reclaim": "rine_group_reclaim",
+    "tool-group-resume-admission": "rine_group_resume_admission",
     "none": None,
 }
 

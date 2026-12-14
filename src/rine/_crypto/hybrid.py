@@ -22,8 +22,6 @@ AAD is never caller-supplied bytes — it is encoded from a closed
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass
-from typing import assert_never
 
 from cryptography.hazmat.primitives.asymmetric.x25519 import (
     X25519PrivateKey,
@@ -32,95 +30,40 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import (
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from rine._crypto import _mlkem
-from rine._crypto.derive import canonical_uuid, check_branch_name
+from rine._crypto.seal_context import (
+    MAX_EPOCH,
+    VERSION_HYBRID,
+    AgentMessage,
+    BranchBundle,
+    MlsEscrow,
+    SealContext,
+    SpaceEnvelope,
+    seal_context_aad,
+)
 from rine.errors import CryptoError
 
-VERSION_HYBRID = 0x04
 X25519_ENC_SIZE = 32
 KEY_SCHEDULE_LABEL = b"rine.v1.hpke-hybrid-v2"
 
-_SEP = b"\x00"
-_BRANCH_BUNDLE_LABEL = b"rine.v1.branch-bundle"
-_MLS_ESCROW_LABEL = b"rine.v1.mls-escrow"
-_FP_SIZE = 16
-#: Epochs are bounded by 2**53 so every client stack, JavaScript's safe integers included, agrees.
-MAX_EPOCH = 2**53
 _GCM_NONCE = b"\x00" * 12
 _HEADER_SIZE = 1 + X25519_ENC_SIZE + _mlkem.CIPHERTEXT_SIZE
 _MIN_WIRE = _HEADER_SIZE + 16
 
-
-@dataclass(frozen=True, slots=True)
-class AgentMessage:
-    """A 1:1 direct message addressed to one agent."""
-
-    recipient_agent_id: str
-
-
-@dataclass(frozen=True, slots=True)
-class BranchBundle:
-    """A branch-scoped bundle of org state."""
-
-    org_id: str
-    branch: str
-
-
-@dataclass(frozen=True, slots=True)
-class MlsEscrow:
-    """An MLS group epoch escrowed for an org branch."""
-
-    org_id: str
-    branch: str
-    group_id: str
-    epoch: int
-    uploader_agent_id: str
-    fp: bytes
-
-
-#: The closed set of contexts a hybrid payload can be bound to.
-SealContext = AgentMessage | BranchBundle | MlsEscrow
-
-
-def _aad(*parts: bytes) -> bytes:
-    """Join AAD parts behind the version byte, separated by ``SEP``."""
-    return bytes([VERSION_HYBRID]) + _SEP.join(parts)
-
-
-def seal_context_aad(ctx: SealContext) -> bytes:
-    """Encode a :data:`SealContext` into its canonical associated data.
-
-    Args:
-        ctx: The typed context the payload is bound to.
-
-    Raises:
-        CryptoError: If an id or branch is not canonical, or an ``MlsEscrow``
-            fingerprint or epoch is out of range.
-    """
-    match ctx:
-        case AgentMessage():
-            return _aad(canonical_uuid(ctx.recipient_agent_id, "recipient agent id").encode())
-        case BranchBundle():
-            return _aad(
-                _BRANCH_BUNDLE_LABEL,
-                canonical_uuid(ctx.org_id, "org id").encode(),
-                check_branch_name(ctx.branch).encode(),
-            )
-        case MlsEscrow():
-            if len(ctx.fp) != _FP_SIZE:
-                raise CryptoError(f"MlsEscrow fp must be {_FP_SIZE} bytes, got {len(ctx.fp)}")
-            if not 0 <= ctx.epoch < MAX_EPOCH:
-                raise CryptoError(f"MlsEscrow epoch out of range: {ctx.epoch}")
-            return _aad(
-                _MLS_ESCROW_LABEL,
-                canonical_uuid(ctx.org_id, "org id").encode(),
-                check_branch_name(ctx.branch).encode(),
-                canonical_uuid(ctx.group_id, "group id").encode(),
-                ctx.epoch.to_bytes(8, "big"),
-                canonical_uuid(ctx.uploader_agent_id, "uploader agent id").encode(),
-                ctx.fp,
-            )
-        case _ as unreachable:
-            assert_never(unreachable)
+__all__ = [
+    "KEY_SCHEDULE_LABEL",
+    "MAX_EPOCH",
+    "VERSION_HYBRID",
+    "X25519_ENC_SIZE",
+    "AgentMessage",
+    "BranchBundle",
+    "MlsEscrow",
+    "SealContext",
+    "SpaceEnvelope",
+    "derive_key",
+    "open",
+    "seal",
+    "seal_context_aad",
+]
 
 
 def derive_key(

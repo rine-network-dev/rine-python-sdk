@@ -96,6 +96,11 @@ class TestOneToOne:
         assert json.loads(result.plaintext) == PAYLOAD
         assert result.verified is True
         assert result.verification_status == "verified"
+        assert result.envelope is not None
+        assert (result.envelope.kid, result.envelope.payload) == (
+            result.sender_kid,
+            result.plaintext.encode(),
+        )
 
     async def test_decrypt_async_when_kid_names_the_rows_sender_then_verifies(
         self, tmp_config_dir

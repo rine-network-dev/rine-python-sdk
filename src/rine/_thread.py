@@ -60,9 +60,19 @@ def _render_parsed(value: object, *, fallback: str) -> str:
     try:
         # ensure_ascii=False keeps non-ASCII bytes intact, matching the TS
         # mirror's `JSON.stringify` so structured payloads render identically.
-        return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+        return json.dumps(without_manifest(value), separators=(",", ":"), ensure_ascii=False)
     except (TypeError, ValueError):
         return fallback
+
+
+def without_manifest(payload: object) -> object:
+    """``payload`` without its attachment manifest, whose entries hold each blob's content key.
+
+    Anything that is not a JSON object passes unchanged.
+    """
+    if not isinstance(payload, dict):
+        return payload
+    return {key: value for key, value in payload.items() if key != "attachments"}
 
 
 def _without_statement(plaintext: object) -> object:
@@ -96,7 +106,8 @@ def to_thread_entry(
         refusal: This render's sender-key refusal state.
         operator: The operator classifier's context. With one, a received direct turn the
             operator sent is ``"operator"`` (or ``"operator_history"`` once its statement has
-            been rendered); without one, every turn is ``"other"``. A thread shows the turn's
+            been rendered, or ``"system_notice"`` for a platform notice its seat signed); without
+            one, every turn is ``"other"``. A thread shows the turn's
             text to a model, so classifying it uses up the statement.
 
     Returns:
