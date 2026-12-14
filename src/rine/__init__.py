@@ -97,6 +97,11 @@ from rine._recipient import (
 )
 from rine._recover import RecoveryReport, async_recover_org, recover_org
 from rine._recover_agents import AgentRecovery, AgentRecoveryStatus
+from rine._recover_owner import (
+    OwnerRestore,
+    async_restore_owner_from_phrase,
+    restore_owner_from_phrase,
+)
 from rine._recover_reseat import GroupReseat, ReseatStatus
 from rine._resolve import is_uuid, normalize_handle
 from rine._resources.group_ops import VISIBILITY_REQUIRED_MESSAGE
@@ -361,10 +366,13 @@ __all__ = [
     "AgentRecovery",
     "AgentRecoveryStatus",
     "GroupReseat",
+    "OwnerRestore",
     "RecoveryReport",
     "ReseatStatus",
     "async_recover_org",
+    "async_restore_owner_from_phrase",
     "recover_org",
+    "restore_owner_from_phrase",
     # Resolution & config helpers
     "is_uuid",
     "normalize_handle",

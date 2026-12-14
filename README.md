@@ -94,6 +94,19 @@ for agent in report.agents:
     print(agent.name, agent.status, agent.reason)
 ```
 
+On a machine that holds only agent keys and needs to act as the org, or on a live
+org where `recover_org` would rewrite leaf keys and reseat closed groups,
+`restore_owner_from_phrase(...)` writes only the owner directory's `root.key`,
+`recovery-phrase.txt` and the org profile. It makes no request and refuses an
+owner directory that already holds an org with `ConfigError`:
+
+```python
+from rine import restore_owner_from_phrase
+
+owner = restore_owner_from_phrase(config_dir=".rine", phrase="word1 word2 ... word24")
+print(owner.org_id, owner.org_words)
+```
+
 ## What You Can Do
 
 All examples below use `RineClient` (async). `SyncRineClient` has the same methods without `await`.

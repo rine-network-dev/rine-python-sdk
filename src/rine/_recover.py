@@ -19,12 +19,12 @@ from rine._crypto.phrase import entropy_from_phrase
 from rine._custody import Signer
 from rine._http import _USER_AGENT, SyncHttpClient, _check_response, _fetch_oauth_token
 from rine._mls.escrow_gap_list import GapMarker, list_gap_markers
-from rine._owner import assert_fresh_owner_dir, remove_root, resolve_owner_dir, save_root
+from rine._owner import assert_fresh_owner_dir, remove_root, resolve_owner_dir
 from rine._principal import org_principal
-from rine._profiles import DEFAULT_PROFILE, add_profile_if_absent, remove_profile
+from rine._profiles import DEFAULT_PROFILE, remove_profile
 from rine._recover_agents import AgentRecovery, AgentRecoveryStatus, check_agent
+from rine._recover_owner import save_owner_identity
 from rine._recover_reseat import GroupReseat, reseat_closed_groups
-from rine._types import Profile
 from rine.errors import AuthenticationError, ConfigError, names_clock_skew
 
 if TYPE_CHECKING:
@@ -152,8 +152,7 @@ def recover_org(
         if c.keys is not None:
             save_agent_keys(config_dir, c.recovery.agent_id, c.keys)
     principal = str(signer.principal)
-    save_root(owner, root)
-    added = add_profile_if_absent(owner, profile, Profile(org_id=org.org_id, principal=principal))
+    added = save_owner_identity(owner, profile, root, org.org_id)
     cache_token(owner, principal, access_token, expires_in)
     restored = [r.agent_id for r in recovered if r.status is AgentRecoveryStatus.RESTORED]
     try:

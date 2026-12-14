@@ -5,6 +5,12 @@ All notable changes to the `rine` Python SDK are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.19.1] - 2026-12-14
+
+The owner key can be restored on its own from the recovery phrase.
+
+- `restore_owner_from_phrase(config_dir, phrase, *, owner_dir=None, profile="default")` (and `async_restore_owner_from_phrase`) writes `root.key`, `recovery-phrase.txt` and the org profile into a fresh owner directory from the recovery phrase and nothing else: it makes no request and touches no leaf key, token or group state, so it is safe on a live org where `recover_org()` would rewrite leaf keys and reseat closed groups. It returns an `OwnerRestore(org_id, org_words)`. This is the Python twin of `rine org recover --owner-only`; an owner directory that already holds an org is refused with `ConfigError`.
+
 ## [0.19.0] - 2026-12-11
 
 Messages carry files, `client.space(group)` works on a group's shared space, and a group can be previewed before joining.
